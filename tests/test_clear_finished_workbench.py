@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from test_workbench_gates import BATCH, SHELF, VIDEO, World  # noqa: E402
+from test_workbench_gates import BATCH, FILE_NS, PSX_MTIME_NS, SHELF, VIDEO, World, identity_of  # noqa: E402
 from voyagertools import workbench_gates as wg  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("clear_finished_workbench", HERE.parent / "scripts" / "clear_finished_workbench.py")
@@ -51,15 +51,16 @@ def second_folder(world: World, name: str = "SHR_T2_3D", good: bool = True) -> s
     world.rows.append({"readable_id": "R2", "video_location": world.rows[0]["video_location"], "original_videos": "v1.mp4",
                        "processing_location": f"{world.rows[0]['processing_location'].split(':')[0]}:{shelf}",
                        "manual_edit_status": "done"})
-    project = {"state": "done", "uploaded_at": "2026-10-13T09:00:00-04:00",
-               "uploaded_identity": {"files_count": 1, "files_bytes": 10, "psx_size": 5, "psx_mtime_ns": 1_791_000_000 * 10**9 + 7}}
+    files = {"a.bin": (10, FILE_NS)}
+    project = {"state": "done", "uploaded_at": "2026-10-13T09:00:00-04:00", "uploaded_identity": identity_of(files)}
     world.jobs.append({"job_id": "ME-2", "created_at": "2026-10-12T11:00:00", "phase": "done", "rows": [],
                        "projects": {f"{transect}.psx": project}})
-    world.uploads.append({"items": [{"job_id": "ME-2", "psx": f"{transect}.psx", "state": "uploaded" if good else "uploading",
+    world.uploads.append({"upload_id": "UP-2", "created_at": "2026-10-13T09:00:00-04:00",
+                          "items": [{"job_id": "ME-2", "psx": f"{transect}.psx", "state": "uploaded" if good else "uploading",
                                      "shelf_path": shelf, "finished_at": "2026-10-13T09:30:00",
                                      "verify": {"passed": True, "mode": "strict", "checked_at": "x"}}]})
     world.nas[shelf] = {f"{transect}.psx": (5, 1_791_000_000)}
-    world.nas[f"{shelf}/{transect}.files"] = {"a.bin": (10, 1)}
+    world.projects[(shelf, f"{transect}.psx")] = (files, lambda: (5, PSX_MTIME_NS))
     world.nas[f"{shelf}/frames"] = {"f1.jpg": (4, wg_stamp())}
     return path
 
@@ -78,8 +79,14 @@ class Cli(unittest.TestCase):
     def run_cli(self, argv, deps=None):
         args = script.parse_args(argv)
         out = io.StringIO()
+        self.built = 0
+
+        def make_deps():
+            self.built += 1
+            return deps or self.w.deps()
+
         with contextlib.redirect_stdout(out):
-            code = script.run(args, deps or self.w.deps())
+            code = script.run(args, make_deps)
         return code, out.getvalue()
 
     def test_dry_run_removes_nothing(self):
@@ -90,8 +97,9 @@ class Cli(unittest.TestCase):
         self.assertIn("PASSES, can be cleared", out)
         self.assertIn("Step 1 complete: 1 of 1 folders pass", out)
         self.assertIn("Dry run: nothing was removed.", out)
-        self.assertIn("[ok] Place:", out)
-        self.assertIn("[ok] Frames checksum:", out)
+        self.assertIn("Frames evidence: the deposit checksum plus name, size and time", out)
+        self.assertIn("[ok] In a finished batch:", out)
+        self.assertIn("[ok] Frames match the Shelf:", out)
 
     def test_batch_id_expands_to_every_transect_folder(self):
         second_folder(self.w)
@@ -122,7 +130,7 @@ class Cli(unittest.TestCase):
         self.assertTrue(os.path.isdir(bad))
         self.assertEqual(len(self.w.log), 1)
         self.assertEqual(self.w.log[0]["source_uri"], self.w.folder)
-        self.assertIn("[NO] Manual edit uploaded:", out)
+        self.assertIn("[NO] Edit uploaded and verified:", out)
         self.assertIn("Step 1 complete: 1 of 2 folders pass", out)
         self.assertIn(f"Removed {self.w.folder}", out)
         self.assertIn("Step 2 complete: 0.0 GB freed, 0 removals failed.", out)
@@ -132,7 +140,7 @@ class Cli(unittest.TestCase):
         _code, out = self.run_cli([self.w.folder])
         self.assertIn("KEPT", out)
         self.assertIn("[NO] Footage on the NAS:", out)
-        self.assertNotIn("Frames checksum", out)
+        self.assertNotIn("Frames match the Shelf", out)
 
     def test_check_failing_on_the_second_pass_keeps_the_folder(self):
         deps = self.w.deps()
@@ -168,11 +176,55 @@ class Cli(unittest.TestCase):
     def test_path_outside_the_workbench_is_kept_with_a_sentence(self):
         _code, out = self.run_cli(["/etc"])
         self.assertIn("KEPT", out)
-        self.assertIn("[NO] Place:", out)
+        self.assertIn("[NO] In a finished batch:", out)
 
     def test_fresh_flag_is_wired_to_real_deps(self):
         src = (HERE.parent / "scripts" / "clear_finished_workbench.py").read_text(encoding="utf-8")
         self.assertIn("wg.real_deps(parsed.fresh_checksum)", src)
+
+
+    def test_each_folder_is_checked_then_cleared_before_the_next_with_fresh_deps(self):
+        second_folder(self.w, "SHR_T2_3D")
+        events = []
+        real_check, real_clear = wg.check_folder, wg.clear_folder
+
+        def check(path, d, *a, **k):
+            events.append(("check", os.path.basename(path), self.built))
+            return real_check(path, d, *a, **k)
+
+        def clear(verdict, d, initials):
+            events.append(("clear", os.path.basename(verdict["path"]), self.built))
+            return real_clear(verdict, d, initials)
+
+        wg.check_folder, wg.clear_folder = check, clear
+        self.addCleanup(setattr, wg, "check_folder", real_check)
+        self.addCleanup(setattr, wg, "clear_folder", real_clear)
+        code, _out = self.run_cli([BATCH, "--yes", "--initials", "LO"])
+        self.assertEqual(code, 0)
+        self.assertEqual([(a, b) for a, b, _n in events],
+                         [("check", "BPT_T1_3D"), ("clear", "BPT_T1_3D"), ("check", "SHR_T2_3D"), ("clear", "SHR_T2_3D")])
+        built = [n for _a, _b, n in events]
+        self.assertEqual(built, sorted(set(built)), "deps were built anew before every check and every clear")
+        self.assertEqual(len(self.w.log), 2)
+
+    def test_summary_names_the_frames_evidence(self):
+        _code, out = self.run_cli([self.w.folder])
+        self.assertIn("deposit checksum plus name, size and time", out)
+        _code, out = self.run_cli([self.w.folder, "--fresh-checksum"])
+        self.assertIn("Frames evidence: a fresh checksum that reread every frame on both sides", out)
+
+    def test_a_folder_that_fails_is_not_cleared_and_the_next_still_is(self):
+        bad = second_folder(self.w, "AAA_T1_3D", good=False)
+        _code, out = self.run_cli([BATCH, "--yes", "--initials", "LO"])
+        self.assertTrue(os.path.isdir(bad))
+        self.assertFalse(os.path.exists(self.w.folder))
+
+    def test_partial_removal_exits_one_and_logs_a_partial_row(self):
+        deps = self.w.deps()
+        deps.rmtree = lambda _p: (_ for _ in ()).throw(OSError("disk says no"))
+        code, out = self.run_cli([self.w.folder, "--yes", "--initials", "LO"], deps)
+        self.assertEqual(code, 1)
+        self.assertEqual([r["status"] for r in self.w.log], ["partial"])
 
 
 if __name__ == "__main__":

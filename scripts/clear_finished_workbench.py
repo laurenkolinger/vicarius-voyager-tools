@@ -7,8 +7,9 @@ Purpose: Clear finished Voyager 1 transect folders from the Workbench (the
          in a finished batch on the Workbench, nothing is using it, nothing
          points into it, its manual edit was uploaded and verified, its
          source footage is on the NAS, and its frames are on the Shelf.
-         With --yes the checks run again right before each removal, in the
-         same run, and only a folder that passed is removed. The pre-edit
+         With --yes each folder is checked, then checked again right before
+         its removal with records read anew, and only a folder that passed
+         is removed. The pre-edit
          model inside the folder goes with it; the Shelf holds the edited one.
          The checks live in voyagertools/workbench_gates.py, shared with the
          Atlas control panel; this file is the command line over them.
@@ -18,7 +19,9 @@ Inputs:  one or more batch ids (batch_YYYYMMDD-HHMMSS) or transect folder
          runs/<batch>/batch.json, the TCRMP 3D registry, the manual edit job
          and upload records, and read-only ssh listings of the NAS.
 Outputs: one verdict per folder on stdout; with --yes, each passing folder
-         removed and one row appended to the platform processing log.
+         removed before the next is checked, and one row appended to the
+         platform processing log (status partial when a removal fails part
+         way). The summary says which frames evidence was used.
 """
 from __future__ import annotations
 
@@ -71,31 +74,55 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-def run(args: argparse.Namespace, deps: wg.Deps) -> int:
-    """Check every target, remove the passing ones when asked; returns the exit code."""
-    verdicts = [wg.check_folder(path, deps) for path in targets(args.targets, deps.workbench_root)]
-    for verdict in verdicts:
-        report(verdict)
+FRESH_EVIDENCE = "a fresh checksum that reread every frame on both sides"
+DEPOSIT_EVIDENCE = ("the deposit checksum plus name, size and time of every frame (no fresh checksum; "
+                    "add --fresh-checksum to reread every frame)")
+
+
+def check_one(path: str, make_deps, verdicts: list) -> dict:
+    """Check one folder with deps built just now, print its verdict and remember it."""
+    verdict = wg.check_folder(path, make_deps())
+    report(verdict)
+    verdicts.append(verdict)
+    return verdict
+
+
+def clear_one(verdict: dict, args: argparse.Namespace, make_deps) -> tuple[int, int]:
+    """Clear one passing folder with deps built just now; returns (bytes freed, failed 0 or 1)."""
+    result = wg.clear_folder(verdict, make_deps(), args.initials)
+    if result["removed"]:
+        print(f"Removed {result['path']}")
+        if result["error"]:
+            print(result["error"])
+        return result["bytes"], 1 if result["error"] else 0
+    if result["error"].startswith("Could not remove"):
+        print(result["error"])
+        return 0, 1
+    print(f"Kept {verdict['path']}: a check failed on the second pass. {result['error']}")
+    return 0, 0
+
+
+def run(args: argparse.Namespace, make_deps) -> int:
+    """Check each target in turn and, with --yes, clear it before the next; returns the exit code.
+
+    Parameters:
+        args: the parsed command line.
+        make_deps: callable returning a fresh Deps kit; called before each folder's check and again
+            before its removal so the registry, job and upload records are current.
+    """
+    verdicts, failed, freed = [], 0, 0
+    for path in targets(args.targets, make_deps().workbench_root):
+        verdict = check_one(path, make_deps, verdicts)
+        if args.yes and verdict["passed"]:
+            done, bad = clear_one(verdict, args, make_deps)
+            freed, failed = freed + done, failed + bad
     passing = [v for v in verdicts if v["passed"]]
     print(f"\nStep 1 complete: {len(passing)} of {len(verdicts)} folders pass, "
           f"{sum(v['bytes'] for v in passing) / wg.BYTES_PER_GB:,.1f} GB.")
+    print(f"Frames evidence: {FRESH_EVIDENCE if args.fresh_checksum else DEPOSIT_EVIDENCE}.")
     if not args.yes:
         print("Dry run: nothing was removed.")
         return 0
-    failed, freed = 0, 0
-    for verdict in passing:
-        result = wg.clear_folder(verdict, deps, args.initials)
-        if result["removed"]:
-            freed += result["bytes"]
-            print(f"Removed {result['path']}")
-            if result["error"]:
-                failed += 1
-                print(result["error"])
-        elif result["error"].startswith("Could not remove"):
-            failed += 1
-            print(result["error"])
-        else:
-            print(f"Kept {verdict['path']}: a check failed on the second pass. {result['error']}")
     print(f"Step 2 complete: {freed / wg.BYTES_PER_GB:,.1f} GB freed, {failed} removals failed.")
     return 1 if failed else 0
 
@@ -103,6 +130,6 @@ def run(args: argparse.Namespace, deps: wg.Deps) -> int:
 if __name__ == "__main__":
     parsed = parse_args(sys.argv[1:])
     try:
-        sys.exit(run(parsed, wg.real_deps(parsed.fresh_checksum)))
-    except RuntimeError as exc:
+        sys.exit(run(parsed, lambda: wg.real_deps(parsed.fresh_checksum)))
+    except (ValueError, OSError) as exc:
         raise SystemExit(str(exc)) from exc

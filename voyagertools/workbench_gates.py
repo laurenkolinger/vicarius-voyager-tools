@@ -42,8 +42,10 @@ from typing import Callable
 from . import clean_workbench as cw
 
 CHECK_ORDER = ("place", "in_use", "pointers", "manual_edit", "footage", "frames")
-CHECK_LABELS = {"place": "Place", "in_use": "Not in use", "pointers": "Nothing points in",
-                "manual_edit": "Manual edit uploaded", "footage": "Footage on the NAS", "frames": "Frames checksum"}
+# Complete phrases: the Atlas control panel shows these exactly.
+CHECK_LABELS = {"place": "In a finished batch", "in_use": "Not in use", "pointers": "No links into it",
+                "manual_edit": "Edit uploaded and verified", "footage": "Footage on the NAS",
+                "frames": "Frames match the Shelf"}
 VERDICT_MAX_AGE_S = 6 * 3600
 
 AST = timezone(timedelta(hours=-4))
@@ -67,6 +69,19 @@ PROBLEM_LINES_KEPT = 20
 METASHAPE_LOCK = "lock"
 PROCESSING_LOCK = ".processing.lock"
 FILES_SUFFIX = ".files"
+PSX_SUFFIX = ".psx"
+FRAMES_FOLDER = "frames"
+# Voyager 1 rebuilds this Python environment on demand; it holds no survey data, so it is never compared.
+VENV_FOLDER = ".venv"
+LOG_STATUS_PARTIAL = "partial"
+LANE_VOYAGER1 = "voyager1"
+BATCH_STATUS_RUNNING = "running"
+SSH_ALIVE_INTERVAL_S = 30
+SSH_ALIVE_MAX_MISSES = 6
+RSYNC_IO_TIMEOUT_S = 600
+NS_DIGITS = 9
+STAT_OK_RETURN_CODES = (0, 1)
+SSH_FAILED_RETURN_CODE = 255
 LOCATION_COLUMNS = ("video_location", "processing_location", "output_location")
 RECORD_SKIP_MARKERS = (".pre-", "Conflict")
 UNREADABLE_KEY = "_unreadable"
@@ -75,6 +90,8 @@ VICARIUS_ROOT = Path(os.environ.get("VICARIUS_ROOT") or "/mnt/rip/vicarius_drive
 DRIVER_CLONE = VICARIUS_ROOT / "modules" / "driver" / "github_repo"
 NAS_YAML = DRIVER_CLONE / "config" / "nas.yaml"
 RUNS_DIR = DRIVER_CLONE / "runs"
+MANUAL_EDIT_DIR = VICARIUS_ROOT / "_METADATA" / "3d" / "manual_edit"
+MANUAL_EDIT_SETTINGS = MANUAL_EDIT_DIR / "settings.json"
 REGISTRY_LIB_DIR = VICARIUS_ROOT / "_METADATA" / "3d"
 JOBS_DIR = REGISTRY_LIB_DIR / "manual_edit" / "jobs"
 UPLOADS_DIR = REGISTRY_LIB_DIR / "manual_edit" / "uploads"
@@ -91,7 +108,9 @@ class Deps:
 
     fresh_checksum(local_dir, remote_dir, progress, cancel) -> (clean, problems)
     rereads every frame on both sides; None skips that step. clock() returns
-    epoch seconds.
+    epoch seconds. nas_project(shelf_path, psx) -> the Shelf project's
+    identity {"psx_size", "psx_mtime_ns", "files_count", "files_bytes",
+    "files_digest"}. processes_inside(path) -> (hits, unreadable_count).
     """
     workbench_root: str
     excluded_roots: dict
@@ -104,8 +123,9 @@ class Deps:
     load_batch: Callable[[str], dict]
     nas_listing: Callable[[str], dict]
     nas_sizes: Callable[[list], dict]
+    nas_project: Callable[[str, str], dict]
     is_live: Callable[[dict], bool]
-    processes_inside: Callable[[str], list]
+    processes_inside: Callable[[str], tuple]
     fresh_checksum: Callable[..., tuple] | None = None
     rmtree: Callable[[str], None] | None = None
     append_log: Callable[[dict], None] | None = None
@@ -140,15 +160,47 @@ def inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
+def raise_walk_error(exc: OSError) -> None:
+    """os.walk onerror handler: stop with a sentence naming the folder that could not be read."""
+    raise OSError(f"The folder {exc.filename} cannot be read: {exc.strerror or exc}")
+
+
 def local_listing(folder: str) -> dict:
-    """{relative path: (bytes, mtime second)} for every regular file under `folder`."""
+    """{relative path: (bytes, mtime second)} for every regular file under `folder`.
+
+    Raises:
+        OSError: naming the folder, when any folder under `folder` cannot be read.
+    """
     out = {}
-    for root, _dirs, files in os.walk(folder):
+    for root, _dirs, files in os.walk(folder, onerror=raise_walk_error):
         for name in files:
             full = os.path.join(root, name)
             st = os.lstat(full)
             if not os.path.islink(full):
                 out[os.path.relpath(full, folder)] = (st.st_size, int(st.st_mtime))
+    return out
+
+
+def local_other_files(f: "Folder") -> dict:
+    """{relative path: (bytes, mtime second)} for the folder's files outside frames/ and the project bundle.
+
+    Left out: frames/ (compared on its own), the project file and its .files
+    bundle (compared by the manual edit check), the processing lock, and
+    the .venv environment (rebuilt by Voyager 1, not data).
+    """
+    stem = f.psx[:-len(PSX_SUFFIX)]
+    skipped_dirs = {FRAMES_FOLDER, stem + FILES_SUFFIX, VENV_FOLDER}
+    skipped_files = {f.psx, PROCESSING_LOCK}
+    out = {}
+    for root, dirs, files in os.walk(f.path, onerror=raise_walk_error):
+        if root == f.path:
+            dirs[:] = [d for d in dirs if d not in skipped_dirs]
+            files = [n for n in files if n not in skipped_files]
+        for name in files:
+            full = os.path.join(root, name)
+            st = os.lstat(full)
+            if not os.path.islink(full):
+                out[os.path.relpath(full, f.path)] = (st.st_size, int(st.st_mtime))
     return out
 
 
@@ -165,9 +217,12 @@ def folder_fingerprint(path: str) -> str:
 
     The processing lock and Metashape's project lock change while a run is
     live and are control files, so they do not count as a change.
+
+    Raises:
+        OSError: naming the folder, when a folder under `path` cannot be read.
     """
     digest = hashlib.sha256()
-    for root, dirs, files in os.walk(path):
+    for root, dirs, files in os.walk(path, onerror=raise_walk_error):
         dirs.sort()
         for name in sorted(files + [d for d in dirs if os.path.islink(os.path.join(root, d))]):
             if name == PROCESSING_LOCK or (name == METASHAPE_LOCK and root.endswith(FILES_SUFFIX)):
@@ -207,6 +262,10 @@ def resolve_folder(path: str, deps: Deps) -> Folder:
         raise CheckFailed(f"The record of {batch_id} cannot be read: {exc}") from exc
     if not isinstance(batch, dict) or not isinstance(batch.get("turns"), list):
         raise CheckFailed(f"The record of {batch_id} holds no list of turns.")
+    if batch.get("status") == BATCH_STATUS_RUNNING:
+        raise CheckFailed(f"The record of {batch_id} says the batch is running.")
+    if batch.get("lane") != LANE_VOYAGER1:
+        raise CheckFailed(f"{batch_id} is not a Voyager 1 batch (its lane is {batch.get('lane')!r}).")
     turn_id = int(TURN_NAME.match(turn_name).group(1))
     turn = next((t for t in batch["turns"] if isinstance(t, dict) and t.get("id") == turn_id), None)
     shelf = turn.get("shelf") if turn else None
@@ -235,10 +294,11 @@ def check_in_use(f: Folder, deps: Deps) -> str:
     """Pass when no run holds the folder's processing lock and no process works inside it."""
     if deps.is_live({"processing_location": f.path}):
         raise CheckFailed("A live run holds the folder's processing lock.")
-    users = deps.processes_inside(f.path)
+    users, unreadable = deps.processes_inside(f.path)
     if users:
         raise CheckFailed(f"Processes are using the folder: {', '.join(users[:5])}.")
-    return "No run holds its lock and no process has it open."
+    return ("No run holds its lock and no process has it open; "
+            f"{unreadable} processes could not be read.")
 
 
 def _unreadable_record(records: list) -> str:
@@ -280,13 +340,28 @@ def latest_project(f: Folder, deps: Deps) -> tuple[dict, dict]:
     return job, job["projects"][f.psx]
 
 
+def _created_epoch(upload: dict) -> float:
+    """Epoch seconds of an upload record's created_at; raises CheckFailed when it is missing or unreadable."""
+    try:
+        moment = datetime.fromisoformat(str(upload.get("created_at")))
+    except ValueError as exc:
+        raise CheckFailed(f"The upload record {upload.get('upload_id')} has no readable creation time.") from exc
+    return (moment if moment.tzinfo else moment.replace(tzinfo=AST)).timestamp()
+
+
 def verified_upload(f: Folder, job: dict, deps: Deps) -> dict:
-    """The newest upload item that wrote this psx to this folder's Shelf path and passed its checksum check."""
-    items = [i for u in deps.uploads if isinstance(u, dict) for i in u.get("items") or []
-             if isinstance(i, dict) and i.get("job_id") == job.get("job_id") and i.get("psx") == f.psx]
-    if not items:
+    """The newest upload attempt (by its record's creation time, whatever its state) for this job and psx, if it passed.
+
+    A queued, running or interrupted attempt newer than a finished one
+    fails the check. The newest attempt must be uploaded, carry a strict
+    passing checksum check and name this folder's Shelf path.
+    """
+    attempts = [(_created_epoch(u), n, i) for u in deps.uploads if isinstance(u, dict)
+                for n, i in enumerate(u.get("items") or [])
+                if isinstance(i, dict) and i.get("job_id") == job.get("job_id") and i.get("psx") == f.psx]
+    if not attempts:
         raise CheckFailed(f"No upload of {f.psx} from job {job.get('job_id')} is on record.")
-    item = max(items, key=lambda i: str(i.get("finished_at") or i.get("started_at") or ""))
+    item = max(attempts, key=lambda a: (a[0], a[1]))[2]
     if item.get("state") != "uploaded":
         raise CheckFailed(f"The upload of {f.psx} is {item.get('state')!r}, not finished.")
     verify = item.get("verify") if isinstance(item.get("verify"), dict) else {}
@@ -298,16 +373,24 @@ def verified_upload(f: Folder, job: dict, deps: Deps) -> dict:
 
 
 def check_shelf_unchanged(f: Folder, identity: dict, deps: Deps) -> None:
-    """Raise CheckFailed unless the Shelf project still has the size, file count and time the upload recorded."""
-    stem = f.psx[:-len(".psx")]
-    listing = deps.nas_listing(f"{f.shelf_path}/{stem}{FILES_SUFFIX}")
-    listing.pop(METASHAPE_LOCK, None)
-    psx = deps.nas_listing(f.shelf_path).get(f.psx)
-    count, total = len(listing), sum(size for size, _t in listing.values())
+    """Raise CheckFailed unless the Shelf project is exactly the one the upload recorded.
+
+    Compares the project file's size and time, the bundle's file count and
+    bytes, and the content digest (the sha256 over every bundle file's
+    'path|size|mtime_ns' line, as the manual edit job store computes it).
+    """
+    shelf = deps.nas_project(f.shelf_path, f.psx)
+    if shelf is None or shelf.get("psx_size") is None:
+        raise CheckFailed(f"The Shelf copy of {f.psx} is not the file the upload wrote.")
+    count, total = shelf["files_count"], shelf["files_bytes"]
     if (count, total) != (identity.get("files_count"), identity.get("files_bytes")):
         raise CheckFailed(f"The Shelf project of {f.psx} changed after its upload ({count} files, {total} bytes).")
-    if psx is None or psx != (identity.get("psx_size"), int(identity.get("psx_mtime_ns", 0)) // NS_PER_S):
+    if (shelf["psx_size"], shelf["psx_mtime_ns"]) != (identity.get("psx_size"), identity.get("psx_mtime_ns")):
         raise CheckFailed(f"The Shelf copy of {f.psx} is not the file the upload wrote.")
+    if not identity.get("files_digest"):
+        raise CheckFailed(f"The upload record of {f.psx} holds no content digest to compare the Shelf project with.")
+    if shelf["files_digest"] != identity["files_digest"]:
+        raise CheckFailed(f"The Shelf project of {f.psx} has the same size but different file times than the upload wrote.")
 
 
 def check_manual_edit(f: Folder, deps: Deps) -> str:
@@ -346,8 +429,24 @@ def footage_paths(f: Folder, deps: Deps) -> list[str]:
     return paths
 
 
+def _dig(value, *keys):
+    """value[k1][k2]... where every step is a dict; None as soon as one is not."""
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
 def check_footage(f: Folder, deps: Deps) -> str:
-    """Pass when every source video exists on the NAS, not empty, at the size recorded when it was pulled."""
+    """Pass when every source video exists on the NAS, not empty, at the size recorded when it was pulled.
+
+    A video with no recorded size still needs more than zero bytes, and the
+    turn's pull record must not say its sources were changed or missing.
+    """
+    intact = _dig(f.turn, "verify", "pull", "sources_intact")
+    if isinstance(intact, dict) and intact.get("ok") is False:
+        raise CheckFailed("The pull record of this turn says its source videos were not intact when pulled.")
     paths = footage_paths(f, deps)
     sizes = deps.nas_sizes(paths)
     recorded = f.turn.get("source_sizes") or {}
@@ -360,27 +459,48 @@ def check_footage(f: Folder, deps: Deps) -> str:
     return f"{len(paths)} source videos, {total:,.1f} GB, are on the NAS at the sizes pulled."
 
 
+def _check_other_files(f: Folder, deps: Deps, covered_until: float) -> int:
+    """Count the folder's files outside frames/ and the project bundle; raises CheckFailed naming any that fail.
+
+    A file passes when the Shelf holds it with the same size and time, or
+    when its time is no newer than the deposit checksum (which covered it; a
+    later manual edit upload may have replaced the Shelf copy).
+    """
+    others = local_other_files(f)
+    shelf = deps.nas_listing(f.shelf_path)
+    bad = sorted(rel for rel, entry in others.items() if shelf.get(rel) != entry and entry[1] > covered_until)
+    if bad:
+        raise CheckFailed(f"{len(bad)} files are not on the Shelf with the same size and time and are newer than "
+                          f"the deposit checksum match: {', '.join(bad[:3])}.")
+    return len(others)
+
+
 def check_frames(f: Folder, deps: Deps, progress=None, cancel=None) -> tuple[bool | None, str]:
     """(passed, sentence): every frame is on the Shelf by name, size and time, covered by the deposit checksum and unchanged since.
 
     With deps.fresh_checksum set, every frame is also reread on both sides,
     reporting progress(fraction, sentence); when cancel() turns true that
-    step stops and passed is None. Raises CheckFailed for a failure.
+    step stops and passed is None. Files outside frames/ and the project
+    bundle are held to the same standard (see _check_other_files). Raises
+    CheckFailed for a failure.
     """
-    deposit = (((f.turn.get("verify") or {}).get("deposit") or {}).get("per_folder") or {}).get(f.name) or {}
+    deposit = _dig(f.turn, "verify", "deposit", "per_folder", f.name) or {}
     if not (deposit.get("passed") is True and deposit.get("mode") == "strict"):
         raise CheckFailed("The deposit of this folder has no passing checksum match on record.")
-    local = local_listing(os.path.join(f.path, "frames"))
+    covered_until = parse_ast(deposit.get("checked_at")) + DEPOSIT_STAMP_SLACK_S
+    local = local_listing(os.path.join(f.path, FRAMES_FOLDER))
     if not local:
         raise CheckFailed("The folder holds no frames.")
-    shelf = deps.nas_listing(f"{f.shelf_path}/frames")
+    shelf = deps.nas_listing(f"{f.shelf_path}/{FRAMES_FOLDER}")
     for rel, entry in local.items():
         if shelf.get(rel) != entry:
             raise CheckFailed(f"The frame {rel} is missing on the Shelf or differs in size or time.")
-    if max(t for _s, t in local.values()) > parse_ast(deposit.get("checked_at")) + DEPOSIT_STAMP_SLACK_S:
+    if max(t for _s, t in local.values()) > covered_until:
         raise CheckFailed("A frame changed after the deposit checksum match.")
+    others = _check_other_files(f, deps, covered_until)
     line = (f"{len(local):,} frames, {sum(s for s, _t in local.values()) / BYTES_PER_GB:,.1f} GB, match the Shelf "
-            f"by name, size and time; the checksum match of {deposit['checked_at']} covered them.")
+            f"by name, size and time; the checksum match of {deposit['checked_at']} covered them; "
+            f"{others} other files in the folder match the Shelf or are older than that match.")
     if not deps.fresh_checksum:
         return True, line
     clean, problems = deps.fresh_checksum(os.path.join(f.path, "frames") + "/", f"{f.shelf_path}/frames/",
@@ -410,7 +530,11 @@ def run_checks(path: str, deps: Deps, progress=None, cancel=None) -> Folder:
                      os.path.basename(path) if isinstance(path, str) else "", "", [], "")
         bad.results.append(("place", False, str(exc)))
         return bad
-    folder.fingerprint = folder_fingerprint(folder.path)
+    try:
+        folder.fingerprint = folder_fingerprint(folder.path)
+    except OSError as exc:
+        folder.results.append(("place", False, str(exc)))
+        return folder
     folder.bytes = cw.folder_bytes(folder.path)
     folder.results.append(("place", True, f"Turn {folder.turn.get('id')} of {folder.batch_id}, done; Shelf copy {folder.shelf_path}."))
     for key in CHECK_ORDER[1:]:
@@ -427,9 +551,17 @@ def run_checks(path: str, deps: Deps, progress=None, cancel=None) -> Folder:
         if ok is not True:
             break
     if folder.results[-1][0] == "frames" and folder.results[-1][1] is True \
-            and folder_fingerprint(folder.path) != folder.fingerprint:
+            and _changed_since(folder):
         folder.results[-1] = ("frames", False, "The folder changed while it was being checked; check it again.")
     return folder
+
+
+def _changed_since(folder: Folder) -> bool:
+    """True when the folder's fingerprint differs now, or the folder can no longer be read."""
+    try:
+        return folder_fingerprint(folder.path) != folder.fingerprint
+    except OSError:
+        return True
 
 
 def check_folder(path, deps: Deps, progress=None, cancel=None) -> dict:
@@ -525,13 +657,28 @@ def _listed_folders(turn_dir: str, turn: dict) -> list[dict]:
 
 # ---- clearing ------------------------------------------------------------------
 
-def log_row(f: Folder, initials: str, freed: int) -> dict:
-    """The processing_log row for one removal, over clean_workbench.PROCESSING_LOG_COLUMNS."""
+def _sentences(lines) -> str:
+    """The sentences of a verdict or a recheck joined into one log note."""
+    return " | ".join(str(line) for line in lines)
+
+
+def log_row(f: Folder, initials: str, freed: int, verdict: dict, status: str = cw.LOG_STATUS, error: str = "") -> dict:
+    """The processing_log row for one removal, over clean_workbench.PROCESSING_LOG_COLUMNS.
+
+    The notes carry the whole evidence: every sentence of the stored verdict
+    (including the frames checksum sentence) with the time it was checked,
+    then every sentence of the recheck made at the click. A partial removal
+    (status LOG_STATUS_PARTIAL) names its error and the bytes counted before it.
+    """
+    stored = _sentences(c.get("sentence") for c in verdict.get("checks") or [] if isinstance(c, dict))
+    again = _sentences(line for _k, _ok, line in f.results)
+    head = (f"removal failed part way ({error}); counted {freed} bytes before it" if status == LOG_STATUS_PARTIAL
+            else f"removed {freed} bytes after every check passed")
     return {
         "timestamp": datetime.now(AST).isoformat(timespec="seconds"), "module": cw.LOG_MODULE,
         "origin": cw.LOG_ORIGIN, "purpose": f"clear finished Workbench folder by {initials}: {', '.join(f.readable_ids)}",
-        "status": cw.LOG_STATUS, "duration_s": "", "source_uri": f.path, "destination_uri": f.shelf_path,
-        "notes": f"removed {freed} bytes after every check passed: " + " | ".join(line for _k, _ok, line in f.results),
+        "status": status, "duration_s": "", "source_uri": f.path, "destination_uri": f.shelf_path,
+        "notes": f"{head}. Checked {verdict.get('checked_at')}: {stored.rstrip('.')}. Rechecked at the click: {again}",
     }
 
 
@@ -587,15 +734,28 @@ def clear_folder(verdict, deps: Deps, initials) -> dict:
     try:
         done = cw.delete_folder(again.path, [deps.workbench_root], deps.is_live, deps.rmtree or shutil.rmtree,
                                 exclude_roots=deps.excluded_roots)
-    except (OSError, ValueError) as exc:
+    except ValueError as exc:
         result["error"] = f"Could not remove {again.path}: {exc}"
+        return result
+    except OSError as exc:
+        result["error"] = _partial_removal(again, initials, verdict, deps, str(exc))
         return result
     result.update({"removed": True, "bytes": done["bytes"]})
     try:
-        deps.append_log(log_row(again, initials, done["bytes"]))
+        deps.append_log(log_row(again, initials, done["bytes"], verdict))
     except OSError as exc:
         result["error"] = f"The folder was removed but its processing log row could not be written: {exc}"
     return result
+
+
+def _partial_removal(again: Folder, initials: str, verdict: dict, deps: Deps, why: str) -> str:
+    """Log a removal that failed part way (status 'partial') and return the sentence that reports it."""
+    sentence = f"Could not remove {again.path}: {why}. Part of the folder may be gone."
+    try:
+        deps.append_log(log_row(again, initials, again.bytes, verdict, LOG_STATUS_PARTIAL, why))
+    except OSError as exc:
+        return f"{sentence} Its processing log row could not be written: {exc}"
+    return f"{sentence} A partial row was written to the processing log."
 
 
 # ---- real readers --------------------------------------------------------------
@@ -629,41 +789,141 @@ def load_records(folder: Path, prefix: str) -> list[dict]:
 
 
 def ssh_runner(host: str, user: str, key: str) -> Callable[..., tuple]:
-    """A function that runs one shell command on the NAS and returns (rc, stdout, stderr)."""
+    """A function that runs one shell command on the NAS and returns (rc, stdout, stderr).
+
+    Raises OSError ("the NAS did not answer ...") when the command times out.
+    """
     base = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", f"ConnectTimeout={SSH_CONNECT_TIMEOUT_S}", f"{user}@{host}"]
 
     def run(command: str, timeout: int = REMOTE_TIMEOUT_S) -> tuple:
-        p = subprocess.run(base + [command], capture_output=True, text=True, errors="replace", timeout=timeout)
+        try:
+            p = subprocess.run(base + [command], capture_output=True, text=True, errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(f"the NAS did not answer within {timeout} seconds") from exc
         return p.returncode, p.stdout, p.stderr
     return run
+
+
+def _answered(rc: int, err: str, what: str) -> None:
+    """Raise OSError("the NAS did not answer ...") when ssh itself failed (exit 255)."""
+    if rc == SSH_FAILED_RETURN_CODE:
+        raise OSError(f"the NAS did not answer while {what}: {err.strip()[:200]}")
+
+
+def parse_epoch_ns(stamp: str) -> int:
+    """Nanoseconds since the epoch from find's %T@ text ('1791497165.3980415590'), read as an exact decimal.
+
+    Never goes through float, which holds only about 16 digits. Raises ValueError for text that is not a time.
+    """
+    seconds, _dot, fraction = stamp.strip().partition(".")
+    if not seconds.isdigit() or (fraction and not fraction.isdigit()):
+        raise ValueError(f"{stamp!r} is not a file time")
+    return int(seconds) * NS_PER_S + int((fraction + "0" * NS_DIGITS)[:NS_DIGITS])
 
 
 def nas_listing_fn(run: Callable) -> Callable[[str], dict]:
     """A reader of {relative path: (bytes, mtime second)} for one NAS folder, files only, any depth."""
     def listing(path: str) -> dict:
         rc, out, err = run(f"find {shlex.quote(path)} -type f -printf '%P\\t%s\\t%T@\\n'")
+        _answered(rc, err, f"listing {path}")
         if rc != 0:
             raise OSError(f"listing {path} on the NAS failed: {err.strip()[:200]}")
         result = {}
         for line in out.splitlines():
             rel, size, stamp = line.rsplit("\t", 2)
-            result[rel] = (int(size), int(stamp.split(".")[0]))
+            result[rel] = (int(size), parse_epoch_ns(stamp) // NS_PER_S)
         return result
     return listing
 
 
 def nas_sizes_fn(run: Callable) -> Callable[[list], dict]:
-    """A reader of {path: bytes} for NAS files; a missing file is absent from the result."""
+    """A reader of {path: bytes} for NAS files, following links; a missing file is absent from the result.
+
+    Raises OSError ("the NAS did not answer ...") when ssh fails, so an unreachable NAS is never read as missing files.
+    """
     def sizes(paths: list) -> dict:
         result = {}
         for start in range(0, len(paths), SIZE_STAT_CHUNK):
             chunk = paths[start:start + SIZE_STAT_CHUNK]
-            _rc, out, _err = run("stat -c '%s\t%n' " + " ".join(shlex.quote(p) for p in chunk))
+            rc, out, err = run("stat -L --printf='%s\\t%n\\n' " + " ".join(shlex.quote(p) for p in chunk))
+            _answered(rc, err, "reading source video sizes")
+            if rc not in STAT_OK_RETURN_CODES:
+                raise OSError(f"reading source video sizes on the NAS failed (exit {rc}): {err.strip()[:200]}")
             for line in out.splitlines():
                 size, name = line.split("\t", 1)
                 result[name] = int(size)
         return result
     return sizes
+
+
+def _walk_order(entries: dict) -> list[str]:
+    """The relative paths of `entries` in os.walk order: each folder's files sorted, then its sorted subfolders."""
+    files_in: dict[str, list[str]] = {}
+    subs_in: dict[str, set[str]] = {}
+    for rel in entries:
+        folder, _slash, name = rel.rpartition("/")
+        files_in.setdefault(folder, []).append(name)
+        while folder:
+            parent = folder.rpartition("/")[0]
+            subs_in.setdefault(parent, set()).add(folder)
+            folder = parent
+    order: list[str] = []
+
+    def visit(folder: str) -> None:
+        for name in sorted(files_in.get(folder, [])):
+            order.append(f"{folder}/{name}" if folder else name)
+        for sub in sorted(subs_in.get(folder, []), key=lambda p: p.rpartition("/")[2]):
+            visit(sub)
+    visit("")
+    return order
+
+
+def project_digest(entries: dict) -> dict:
+    """{"files_count", "files_bytes", "files_digest"} for a project bundle, as manualedit/jobstore.py project_identity computes it.
+
+    Parameters:
+        entries: {relative path: (bytes, mtime_ns)} for every file under the <stem>.files folder.
+
+    The bundle's own top-level 'lock' file is left out. The digest is the
+    sha256 of the 'relpath|size|mtime_ns' lines joined by newlines, in os.walk
+    order with folders and files sorted.
+    """
+    kept = {rel: v for rel, v in entries.items() if rel != METASHAPE_LOCK}
+    lines = [f"{rel}|{kept[rel][0]}|{kept[rel][1]}" for rel in _walk_order(kept)]
+    return {"files_count": len(kept), "files_bytes": sum(size for size, _ns in kept.values()),
+            "files_digest": hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()}
+
+
+def _parse_ns_listing(out: str) -> dict:
+    """{relative path: (bytes, mtime_ns)} from find '%P\\t%s\\t%T@' lines."""
+    result = {}
+    for line in out.splitlines():
+        rel, size, stamp = line.rsplit("\t", 2)
+        result[rel] = (int(size), parse_epoch_ns(stamp))
+    return result
+
+
+def nas_project_fn(run: Callable) -> Callable[[str, str], dict]:
+    """A reader of one Shelf project's identity: {"psx_size", "psx_mtime_ns"} plus project_digest of its .files folder.
+
+    Times are read to the nanosecond from find's decimal text. "psx_size" is
+    None when the project file is not in the Shelf folder. Raises OSError
+    when the NAS does not answer or the bundle cannot be listed.
+    """
+    def project(shelf_path: str, psx: str) -> dict:
+        bundle = f"{shelf_path}/{psx[:-len(PSX_SUFFIX)]}{FILES_SUFFIX}"
+        rc, out, err = run(f"find {shlex.quote(bundle)} ! -type d ! -xtype d -printf '%P\\t%s\\t%T@\\n'")
+        _answered(rc, err, f"listing {bundle}")
+        if rc != 0:
+            raise OSError(f"listing {bundle} on the NAS failed: {err.strip()[:200]}")
+        identity = project_digest(_parse_ns_listing(out))
+        rc, out, err = run(f"find {shlex.quote(shelf_path)} -maxdepth 1 -type f -printf '%P\\t%s\\t%T@\\n'")
+        _answered(rc, err, f"listing {shelf_path}")
+        if rc != 0:
+            raise OSError(f"listing {shelf_path} on the NAS failed: {err.strip()[:200]}")
+        size, mtime_ns = _parse_ns_listing(out).get(psx, (None, None))
+        return {**identity, "psx_size": size, "psx_mtime_ns": mtime_ns}
+    return project
 
 
 def _itemize_problems(stdout: str) -> list[str]:
@@ -677,7 +937,7 @@ def _itemize_problems(stdout: str) -> list[str]:
 def _checksum_command(cfg_ssh: str, list_file: str, local_dir: str, target: str) -> list[str]:
     """The rsync argv for one chunk: archive, checksum, dry run only, itemized, at idle disk and cpu priority."""
     return ["ionice", "-c3", "nice", "-n", "19", "rsync", "-a", "--checksum", "--dry-run", "--itemize-changes",
-            "--from0", f"--files-from={list_file}", "-e", cfg_ssh, local_dir, target]
+            f"--timeout={RSYNC_IO_TIMEOUT_S}", "--from0", f"--files-from={list_file}", "-e", cfg_ssh, local_dir, target]
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -690,9 +950,17 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 
 def _run_chunk(command: list[str], cancel) -> tuple[bool, list[str]]:
-    """Run one rsync chunk, polling `cancel`; (clean, problem lines), clean False with a line when stopped or timed out."""
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
-                            start_new_session=True)
+    """Run one rsync chunk, polling `cancel`; (clean, problem lines).
+
+    Clean only when rsync exits 0 and itemizes no difference. A stop, a
+    timeout, a non-zero exit (including a partial transfer) or a command that
+    cannot start is never clean and says why.
+    """
+    try:
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                                start_new_session=True)
+    except OSError as exc:
+        return False, [f"the comparison could not start: {exc}"]
     deadline = time.monotonic() + CHECKSUM_CHUNK_TIMEOUT_S
     while True:
         try:
@@ -715,11 +983,12 @@ def fresh_checksum_fn(host: str, user: str, key: str) -> Callable[..., tuple]:
     progress(fraction, sentence) is real; it stops between chunks and inside
     one when cancel() turns true.
     """
-    rsh = f"ssh -i {shlex.quote(key)} -o BatchMode=yes -o ConnectTimeout={SSH_CONNECT_TIMEOUT_S}"
+    rsh = (f"ssh -i {shlex.quote(key)} -o BatchMode=yes -o ConnectTimeout={SSH_CONNECT_TIMEOUT_S} "
+           f"-o ServerAliveInterval={SSH_ALIVE_INTERVAL_S} -o ServerAliveCountMax={SSH_ALIVE_MAX_MISSES}")
 
     def compare(local_dir: str, remote_dir: str, progress=None, cancel=None) -> tuple:
         files = sorted(os.path.relpath(os.path.join(r, n), local_dir)
-                       for r, _d, names in os.walk(local_dir) for n in names)
+                       for r, _d, names in os.walk(local_dir, onerror=raise_walk_error) for n in names)
         sizes = {rel: os.lstat(os.path.join(local_dir, rel)).st_size for rel in files}
         total_bytes = sum(sizes.values()) or 1
         done_bytes, problems = 0, []
@@ -745,53 +1014,121 @@ def fresh_checksum_fn(host: str, user: str, key: str) -> Callable[..., tuple]:
     return compare
 
 
-def processes_inside(path: str) -> list[str]:
-    """'pid name' for every process whose working folder, command line or open file lies inside `path`."""
-    hits = []
+def processes_inside(path: str) -> tuple[list[str], int]:
+    """(hits, unreadable): 'pid name' for every process whose working folder, command line or open file lies inside `path`,
+    and how many processes could not be read (another user's process, for one).
+
+    A process that exits while it is being read is not counted as unreadable.
+    """
+    hits, unreadable = [], 0
     for proc in glob.glob("/proc/[0-9]*"):
         try:
             links = [os.readlink(f"{proc}/cwd")] + [os.readlink(fd) for fd in glob.glob(f"{proc}/fd/*")]
             args = Path(f"{proc}/cmdline").read_bytes().split(b"\0")
             name = Path(f"{proc}/comm").read_text().strip()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
         except OSError:
+            unreadable += 1
             continue
         words = links + [a.decode("utf-8", "replace") for a in args if a]
         if any(w.startswith("/") and inside(w, path) for w in words):
             hits.append(f"{os.path.basename(proc)} {name}")
-    return hits
+    return hits, unreadable
+
+
+def _nas_config() -> tuple[dict, dict, str]:
+    """(nas.yaml settings, its defaults, the Workbench root); raises ValueError naming the file when unreadable."""
+    import yaml  # third party; imported here so the tests run without it
+    try:
+        cfg = yaml.safe_load(NAS_YAML.read_text(encoding="utf-8"))
+        defaults = cfg["defaults"]
+        return cfg, defaults, defaults["workbench_root"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
+        raise ValueError(f"Could not read the driver's NAS settings {NAS_YAML}: {exc}") from exc
+
+
+def edit_bench_roots(jobs: list) -> dict:
+    """{label: path} of every Edit bench the manual edit panel protects: the admin setting and each job's own.
+
+    Raises ValueError (naming the settings file) when the admin settings cannot be read.
+    """
+    found = {}
+    default = load_json(MANUAL_EDIT_SETTINGS).get("edit_bench_default")
+    if isinstance(default, str) and os.path.isabs(default):
+        found["the Edit bench (admin setting)"] = default
+    for job in jobs:
+        bench = job.get("edit_bench") if isinstance(job, dict) else None
+        if isinstance(bench, str) and os.path.isabs(bench):
+            found.setdefault(f"the Edit bench of job {job.get('job_id')}", bench)
+    return found
+
+
+def _excluded_roots(cfg: dict, defaults: dict, root: str, jobs: list) -> dict:
+    """Every folder the clearing never touches: the benches, the Voyager 2 and VIGIL stages and the transfer ledger."""
+    try:
+        excluded = {"the Edit bench": os.path.join(root, "editbench"),
+                    "the Voyager 2 stage": defaults["voyager2_stage_root"],
+                    "the VIGIL stage": defaults["vigil_stage_root"], "the in-flight transfer ledger": cfg["inflight_dir"]}
+    except KeyError as exc:
+        raise ValueError(f"The driver's NAS settings {NAS_YAML} lack {exc}") from exc
+    known = set(excluded.values())
+    for label, path in edit_bench_roots(jobs).items():
+        if path not in known:
+            excluded[label] = path
+            known.add(path)
+    return excluded
+
+
+def _import_registry():
+    """The TCRMP 3D registry library; its folder joins sys.path once. Raises ValueError when it cannot be imported."""
+    if str(REGISTRY_LIB_DIR) not in sys.path:
+        sys.path.insert(0, str(REGISTRY_LIB_DIR))
+    try:
+        import registry  # read under its own lock
+    except ImportError as exc:
+        raise ValueError(f"Could not load the TCRMP 3D registry from {REGISTRY_LIB_DIR}: {exc}") from exc
+    return registry
+
+
+def _running_batch() -> str:
+    """The batch id in the driver's runs/current file, or '' when there is none."""
+    current = RUNS_DIR / "current"
+    try:
+        return current.read_text(encoding="utf-8").strip() if current.exists() else ""
+    except OSError as exc:
+        raise ValueError(f"Could not read the running batch {current}: {exc}") from exc
 
 
 def real_deps(fresh: bool = True) -> Deps:
     """Deps wired to this machine: nas.yaml, the driver's batch records, the registry and the NAS over ssh.
+
+    Built anew for each folder, so the registry, job and upload records are current.
 
     Parameters:
         fresh: True wires the full frame checksum (check_folder runs it after the name, size and
             time comparison); False leaves it out, as the command line does without --fresh-checksum.
 
     Raises:
-        RuntimeError: when nas.yaml or the registry cannot be read (names the file).
+        ValueError: with a sentence naming the file or library, when nas.yaml, the manual edit
+            settings, the running batch record or the registry cannot be read.
     """
-    import yaml  # third party; imported here so the tests run without it
-    try:
-        cfg = yaml.safe_load(NAS_YAML.read_text(encoding="utf-8"))
-        defaults = cfg["defaults"]
-        root = defaults["workbench_root"]
-    except (OSError, yaml.YAMLError, KeyError, TypeError) as exc:
-        raise RuntimeError(f"Could not read the driver's NAS settings {NAS_YAML}: {exc}") from exc
-    sys.path.insert(0, str(REGISTRY_LIB_DIR))
-    import registry  # the TCRMP 3D registry library, read under its own lock
+    cfg, defaults, root = _nas_config()
+    registry = _import_registry()
     run = ssh_runner(cfg["host"], cfg["user"], cfg["key"])
-    current = RUNS_DIR / "current"
-    running = current.read_text(encoding="utf-8").strip() if current.exists() else ""
-    excluded = {"the Edit bench": os.path.join(root, "editbench"), "the Voyager 2 stage": defaults["voyager2_stage_root"],
-                "the VIGIL stage": defaults["vigil_stage_root"], "the in-flight transfer ledger": cfg["inflight_dir"]}
+    jobs = load_records(JOBS_DIR, "ME")
+    try:
+        rows = registry.load()
+        source_roots = list(cfg["source_roots"]) + [cfg["merged_root"]]
+    except (OSError, RuntimeError, KeyError, ValueError) as exc:
+        raise ValueError(f"Could not read the TCRMP 3D registry or the driver's NAS roots: {exc}") from exc
     return Deps(
-        workbench_root=root, excluded_roots=excluded, nas_host=cfg["host"],
-        source_roots=list(cfg["source_roots"]) + [cfg["merged_root"]], running_batch=running,
-        rows=registry.load(), jobs=load_records(JOBS_DIR, "ME"), uploads=load_records(UPLOADS_DIR, "UP"),
+        workbench_root=root, excluded_roots=_excluded_roots(cfg, defaults, root, jobs), nas_host=cfg["host"],
+        source_roots=source_roots, running_batch=_running_batch(),
+        rows=rows, jobs=jobs, uploads=load_records(UPLOADS_DIR, "UP"),
         load_batch=lambda batch_id: load_json(RUNS_DIR / batch_id / "batch.json"),
-        nas_listing=nas_listing_fn(run), nas_sizes=nas_sizes_fn(run), is_live=registry.run_is_live,
-        processes_inside=processes_inside,
+        nas_listing=nas_listing_fn(run), nas_sizes=nas_sizes_fn(run), nas_project=nas_project_fn(run),
+        is_live=registry.run_is_live, processes_inside=processes_inside,
         fresh_checksum=fresh_checksum_fn(cfg["host"], cfg["user"], cfg["key"]) if fresh else None,
         rmtree=shutil.rmtree,
         append_log=lambda row: cw.append_processing_log(row, str(PROCESSING_LOG)),
