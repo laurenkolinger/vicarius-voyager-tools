@@ -6,7 +6,7 @@ Purpose: A thin host that serves the Atlas control panel blueprint on its own po
          the real home (vicarius_ui_os/voyager_tools_views.py mounts the same
          blueprint inside the admin session); this host exists so the page
          can be opened alone and is never started by the platform.
-Inputs:  --port (default 5098), --host (default 127.0.0.1); the admin PIN
+Inputs:  --port (default 5105), --host (default 127.0.0.1); the admin PIN
          from the environment variable VOYAGER_TOOLS_ADMIN_PIN (no PIN means
          every route stays locked at 401).
 Outputs: an HTTP server; the session cookie is voyager_tools_session, never
@@ -18,7 +18,7 @@ Outputs: an HTTP server; the session cookie is voyager_tools_session, never
          carries RENEW_HEADER with the new seconds left.
 
 Usage:
-    VOYAGER_TOOLS_ADMIN_PIN=... python3 standalone_app.py --port 5098
+    VOYAGER_TOOLS_ADMIN_PIN=... python3 standalone_app.py --port 5105
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from voyagertools import views  # noqa: E402
 
-DEFAULT_PORT = 5098
+DEFAULT_PORT = 5105
 DEFAULT_HOST = "127.0.0.1"
 SESSION_COOKIE_NAME = "voyager_tools_session"
 ADMIN_PIN_ENV = "VOYAGER_TOOLS_ADMIN_PIN"

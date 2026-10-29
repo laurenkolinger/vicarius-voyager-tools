@@ -1,6 +1,6 @@
 # voyager_tools: glossary
 
-Last updated: 2026-09-27 (LO)
+Last updated: 2026-10-29 (LO)
 
 This file is the vocabulary of the `voyager_tools` module: the words its code, UI, docs and log rows use for the things it handles, one meaning each. Agents read it before naming anything in this clone. The platform glossary at `/mnt/rip/vicarius_drive/CONTEXT.md` covers the terms every module shares, the TCRMP 3D registry glossary at `/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/CONTEXT.md` covers the registry's own words (timepoint, readable id, stage, run state, manual edit status, processing location), and `/mnt/rip/vicarius_drive/CONTEXT-MAP.md` indexes every glossary on the drive. Format rules for all of them are in `/mnt/rip/vicarius_drive/docs/agents/domain.md`.
 
@@ -11,7 +11,7 @@ The name people see for this module since 2026-09-27: the one window holding the
 _Avoid_: Voyager tools (the old display name), admin page, admin gated settings
 
 **Pane**:
-One entry of the panel's grouped list (Records, Manual edit, Voyager, Desktop, History) and what it shows. The eight tools are panes; so are Review queue, Uploads and Timelines, the settings panes, the read-only desktop panes and the Settings history.
+One entry of the panel's grouped list (Records, Manual edit, Voyager, Desktop, History) and what it shows. The eight tools are panes; so are Review queue, Uploads and Timelines, the Voyager 1 batch pane, the settings panes, the read-only desktop panes and the Settings history.
 _Avoid_: tab, panel (the panel is the whole window)
 
 **Tool**:
@@ -58,7 +58,7 @@ Giving up one transect: the driver ends its build, puts its videos back on their
 _Avoid_: reset, scrap (scrap gives up a whole paused batch), delete
 
 **Time limit**:
-The most hours the driver lets one video be built for (11 hours); the line on the pane says so and nothing on the pane changes it.
+The most hours the driver lets one video be built for (`voyager1_video_time_limit_hours` in the driver's `config/nas.yaml`, 1 to 72, default 11). The Voyager 1 batch pane shows it; the Driver settings pane changes it, and the driver reads the new value at its next check.
 
 **Build process gone**:
 A turn the driver lists as running while the turn's own build process (the Metashape run the driver started for that turn) is no longer alive. The driver reports it per turn as `job_alive`; a driver that sends none leaves the pane to read the engine's state instead. Flush clears it.
@@ -70,7 +70,7 @@ The NAS folder the running batch deposits finished transects into. The pane chan
 
 **Processing order**:
 The queue Voyager 1 works through, kept in `processing_order.csv` beside the registry: positions 1 to N over rows, one line each, written only through `registry.set_processing_order`. The atlas sorts by it when it exists.
-_Avoid_: priority, rank, queue (the Carousel's queue is a batch of turns)
+_Avoid_: priority, rank, queue (the driver's queue is the pending turns of a batch)
 
 **Transect block**:
 The rows of one site and transect that Voyager 1 has not started, shown as one draggable row of the order table and moved together, because the shared Metashape project of a transect appends forward only and its timepoints must stay chronological and contiguous.

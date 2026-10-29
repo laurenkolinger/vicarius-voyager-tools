@@ -1081,8 +1081,10 @@ class StandaloneHost(unittest.TestCase):
         self.assertIn("not configured", r.get_json()["error"])
 
     def test_port_validation(self):
-        self.assertEqual(standalone_app.validate_port(5098), 5098)
-        for bad in (5090, 5093, 80, 70000, "5098", True):
+        # 5105 keeps the smoke-test host off 5097 (VORTEX) and 5098 (Sponge Screener).
+        self.assertEqual(standalone_app.DEFAULT_PORT, 5105)
+        self.assertEqual(standalone_app.validate_port(5105), 5105)
+        for bad in (5090, 5093, 80, 70000, "5105", True):
             with self.assertRaises(ValueError):
                 standalone_app.validate_port(bad)
         self.assertEqual(standalone_app.main(["--port", "5090"]), 2)
