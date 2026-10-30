@@ -312,10 +312,14 @@ class PanesCase(unittest.TestCase):
                    "--dump-dom", f"file://{path}"]
             done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             match = re.search(r'<pre id="results">(.*?)</pre>', done.stdout, re.DOTALL)
-            if match is not None:
-                results = json.loads(html_lib.unescape(match.group(1)))
-                if results.get("__viewport_w") != 0:
-                    break
+            if match is None:
+                # No results blob at all is a different, undiagnosed failure
+                # from the viewport race: surface it now (the assertion
+                # below), never retry on it.
+                break
+            results = json.loads(html_lib.unescape(match.group(1)))
+            if results.get("__viewport_w") != 0:
+                break
             if attempt + 1 < VIEWPORT_COLLAPSE_RETRY_ATTEMPTS:
                 print(f"test_settings_panes: {name} got a 0-width viewport on attempt {attempt + 1}; retrying.")
         self.assertIsNotNone(match, "harness wrote no results; chrome stderr: " + done.stderr[-800:])
@@ -378,6 +382,20 @@ class RunStepsViewportRetry(unittest.TestCase):
             results = self._case().run_steps("stuck_case", "", routes={})
         self.assertEqual(run.call_count, VIEWPORT_COLLAPSE_RETRY_ATTEMPTS)
         self.assertEqual(results.get("__viewport_w"), 0)
+
+    def test_a_missing_results_tag_fails_on_the_first_attempt(self):
+        """A --dump-dom response with no <pre id="results"> tag at all (a
+        Chrome crash, or a navigation that never reached the body) is a
+        different, undiagnosed failure from the viewport race: it must
+        surface from the first attempt, not be folded into the retry.
+        """
+        no_tag = subprocess.CompletedProcess(args=[], returncode=0,
+                                              stdout="<html><body>no results tag here</body></html>",
+                                              stderr="chrome crashed")
+        with patch("tests.test_settings_panes.subprocess.run", side_effect=[no_tag]) as run:
+            with self.assertRaises(AssertionError):
+                self._case().run_steps("missing_case", "", routes={})
+        self.assertEqual(run.call_count, 1)
 
 
 class ManualEditPane(PanesCase):
