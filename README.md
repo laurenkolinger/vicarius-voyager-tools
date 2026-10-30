@@ -1,6 +1,6 @@
 # Atlas control panel
 
-Module folder `voyager_tools`. Last updated: 2026-10-29 (LO)
+Module folder `voyager_tools`. Last updated: 2026-10-30 (LO)
 
 The one window that holds the restricted settings and tools of the atlas, the Voyager runs, the manual edit and the desktop, for the admin who runs VICARIUS.
 
@@ -181,7 +181,7 @@ This clone carries no virtual environment of its own, so the first two commands 
 
 ```bash
 cd /mnt/rip/vicarius_drive/vicarius/modules/voyager_tools/github_repo
-/usr/bin/python3 -m unittest discover -s tests -q        # 772 tests on 2026-10-29
+/usr/bin/python3 -m unittest discover -s tests -q        # 775 tests on 2026-10-30
 /usr/bin/python3 tests/test_house_rules.py
 cd /mnt/rip/vicarius_drive/vicarius_ui_os && .venv/bin/python -m pytest tests/test_voyager_tools_host.py -q
 ```

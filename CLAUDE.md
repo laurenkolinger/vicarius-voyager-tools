@@ -4,7 +4,7 @@ Last updated: 2026-09-29 (LO)
 
 This file is a pointer. The rules for every agent working anywhere on the VICARIUS drive live in one place, `/mnt/rip/vicarius_drive/CLAUDE.md`. Read it with the Read tool at the start of any session in this clone (a Bash `cat` does not load it into context). Nothing here overrides it; this file says how those rules apply to the `voyager_tools` module and lists what a module has to satisfy before it is done.
 
-This clone is the voyager_tools module: the admin-only tools page of the Voyager program and the home of `voyagertools/paramsstore.py`, the library that reads and writes the voyagerparams checkout at `/mnt/rip/vicarius_drive/vicarius/modules/voyagerparams/github_repo/`. Its display name becomes Atlas control panel (decision 9 of `/mnt/rip/vicarius_drive/docs/superpowers/specs/2026-09-26-manual-edit-chain-decisions.md`); the slug `voyager_tools`, the address `/voyager-tools`, the event actor prefix `voyager_tools:` and the browser keys stay. The remote is `laurenkolinger/vicarius-voyager-tools`.
+This clone is the voyager_tools module: the admin-only tools page of the Voyager program and the home of `voyagertools/paramsstore.py`, the library that reads and writes the voyagerparams checkout at `/mnt/rip/vicarius_drive/vicarius/modules/voyagerparams/github_repo/`. Its display name is Atlas control panel (decision 9 of `/mnt/rip/vicarius_drive/docs/superpowers/specs/2026-09-26-manual-edit-chain-decisions.md`); the slug `voyager_tools`, the address `/voyager-tools`, the event actor prefix `voyager_tools:` and the browser keys stay. The remote is `laurenkolinger/vicarius-voyager-tools`.
 
 ## Where the rules live
 
