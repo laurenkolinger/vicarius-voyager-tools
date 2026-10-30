@@ -34,6 +34,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from flask import Flask
 
@@ -58,6 +59,14 @@ SAVED_AT = "2026-09-26T21:54:25-04:00"
 STALE_LINE = "These settings changed since the pane was opened; reload the pane and save again."
 DEFAULT_BUDGET_MS = 20000
 TIMEOUT_BUDGET_MS = 60000  # past the panel's 30 s request timeout
+# A fresh headless Chrome instance occasionally commits its one-shot
+# --dump-dom navigation before --window-size reaches the renderer: every
+# box on the page then computes against a 0-width viewport (window.innerWidth
+# itself reads 0) for the rest of that process's life, more often when the
+# box is busy. No in-page wait fixes it, since the viewport is wrong from
+# the harness's first script tick onward and never self-corrects; only a
+# fresh Chrome subprocess does. Seen about one run in ten under load.
+VIEWPORT_COLLAPSE_RETRY_ATTEMPTS = 3
 
 
 def field(key, label, kind, **extra):
@@ -258,6 +267,11 @@ class PanesCase(unittest.TestCase):
         budget_ms is Chrome's virtual time budget;
         desktop_theme links the desktop's global sheet first, as a desktop
         window has it. The panel's own sheets are always linked.
+
+        Chrome runs up to VIEWPORT_COLLAPSE_RETRY_ATTEMPTS times: a fresh
+        attempt only follows a 0-width viewport (see that constant), never
+        a genuine assertion failure, which always surfaces from the last
+        attempt tried.
         """
         routing = "<script>window.__ROUTES__ = " + json.dumps(routes or self.base_routes()) + ";</script>"
         section = f'<div class="win-body">{self.section}</div>' if wrap else self.section
@@ -273,7 +287,8 @@ class PanesCase(unittest.TestCase):
                    f"try {{ var box = q('#vt-initials'); if (box) setInput(box, {json.dumps(initials)});")
                 + steps +
                 "} catch (e) { results.__error = String(e && e.stack || e); }"
-                "results.__done = 'yes'; pre.textContent = JSON.stringify(results); })();")
+                "results.__done = 'yes'; results.__viewport_w = window.innerWidth;"
+                "pre.textContent = JSON.stringify(results); })();")
         head = (f"<script>{head_js}</script>" if head_js else "") + head_html
         sheets = ([DESKTOP_THEME_CSS] if desktop_theme else []) + [SHARED_CSS, ROLES_CSS]
         links = "".join(f'<link rel="stylesheet" href="file://{path}">' for path in sheets)
@@ -284,19 +299,85 @@ class PanesCase(unittest.TestCase):
                 + "}, 50); });</script></body></html>")
         path = self.tmp / f"harness_{name}.html"
         path.write_text(page, encoding="utf-8")
-        profile = self.tmp / f"{name}_profile"
-        cmd = [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
-               "--window-size=1280,1600", f"--user-data-dir={profile}", f"--virtual-time-budget={budget_ms}",
-               "--dump-dom", f"file://{path}"]
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        match = re.search(r'<pre id="results">(.*?)</pre>', done.stdout, re.DOTALL)
+        # See VIEWPORT_COLLAPSE_RETRY_ATTEMPTS: retried only for that one
+        # diagnosed signature (window.innerWidth reading exactly 0), never
+        # for a genuine test failure, which this loop still surfaces below
+        # using the last attempt's result once retries are exhausted.
+        done = results = None
+        match = None
+        for attempt in range(VIEWPORT_COLLAPSE_RETRY_ATTEMPTS):
+            profile = self.tmp / f"{name}_profile_{attempt}"
+            cmd = [CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
+                   "--window-size=1280,1600", f"--user-data-dir={profile}", f"--virtual-time-budget={budget_ms}",
+                   "--dump-dom", f"file://{path}"]
+            done = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            match = re.search(r'<pre id="results">(.*?)</pre>', done.stdout, re.DOTALL)
+            if match is not None:
+                results = json.loads(html_lib.unescape(match.group(1)))
+                if results.get("__viewport_w") != 0:
+                    break
+            if attempt + 1 < VIEWPORT_COLLAPSE_RETRY_ATTEMPTS:
+                print(f"test_settings_panes: {name} got a 0-width viewport on attempt {attempt + 1}; retrying.")
         self.assertIsNotNone(match, "harness wrote no results; chrome stderr: " + done.stderr[-800:])
-        results = json.loads(html_lib.unescape(match.group(1)))
         self.assertEqual(results.get("__done"), "yes", json.dumps(results))
         self.assertNotIn("__error", results, results.get("__error"))
         failures = {k: v for k, v in results.items() if not k.startswith("__") and v != "pass"}
         self.assertFalse(failures, json.dumps(failures, indent=2))
         return results
+
+
+class RunStepsViewportRetry(unittest.TestCase):
+    """Pins the VIEWPORT_COLLAPSE_RETRY_ATTEMPTS retry in PanesCase.run_steps
+    around the one diagnosed headless Chrome race (T20261021-234500-1): a
+    --dump-dom response whose page never saw its real window.innerWidth
+    is retried with a fresh Chrome subprocess rather than measured as if a
+    collapsed layout were real. subprocess.run is stubbed, so these run
+    without a real Chrome process and cannot kill one.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="vt-retry-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _dump(viewport_w, extra=""):
+        """A fake subprocess.CompletedProcess for one --dump-dom attempt.
+
+        viewport_w: the window.innerWidth the stubbed page reports (0
+        reproduces the collapsed-viewport race).
+        extra: more raw JSON fields appended after __viewport_w, such as a
+        check() entry.
+        Returns a CompletedProcess carrying that body in its stdout.
+        """
+        body = '{"__done": "yes", "__viewport_w": ' + str(viewport_w) + extra + "}"
+        stdout = f'<html><body><pre id="results">{body}</pre></body></html>'
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
+
+    def _case(self):
+        """A bare PanesCase with just the two attributes run_steps reads,
+        skipping setUp's real Flask app and Chrome-install check (neither
+        is reachable through the stubbed subprocess.run below)."""
+        case = PanesCase("run_steps")
+        case.tmp = self.tmp
+        case.section = "<div>stub</div>"
+        return case
+
+    def test_a_collapsed_viewport_retries_and_keeps_the_next_good_attempt(self):
+        bad = self._dump(0)
+        good = self._dump(1280, extra=', "ok": "pass"')
+        with patch("tests.test_settings_panes.subprocess.run", side_effect=[bad, good]) as run:
+            results = self._case().run_steps("retry_case", "", routes={})
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(results.get("__viewport_w"), 1280)
+
+    def test_a_viewport_stuck_at_zero_still_returns_the_last_attempt(self):
+        bad = self._dump(0)
+        with patch("tests.test_settings_panes.subprocess.run", side_effect=[bad, bad, bad]) as run:
+            results = self._case().run_steps("stuck_case", "", routes={})
+        self.assertEqual(run.call_count, VIEWPORT_COLLAPSE_RETRY_ATTEMPTS)
+        self.assertEqual(results.get("__viewport_w"), 0)
 
 
 class ManualEditPane(PanesCase):
