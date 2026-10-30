@@ -42,8 +42,16 @@ DEFAULT_HOST = "127.0.0.1"
 SESSION_COOKIE_NAME = "voyager_tools_session"
 ADMIN_PIN_ENV = "VOYAGER_TOOLS_ADMIN_PIN"
 SECRET_ENV = "VOYAGER_TOOLS_SECRET"
-# Ports other VICARIUS services own (CLAUDE.md, Ports); this host refuses them.
-FORBIDDEN_PORTS = frozenset({5050, 5055, 5065, 5070, 5075, 5077, 5080, 5081, 5083, 5085, 5090, 5092, 5093, 5096})
+# Every port the rules file's Ports bullet names (CLAUDE.md, Ports), except
+# this host's own default (5105): that slot belongs to this host, not
+# another service's. Update this set when the Ports bullet names a new one.
+FORBIDDEN_PORTS = frozenset({
+    5050, 5055, 5065, 5066, 5070, 5075, 5077, 5078, 5079,
+    5080, 5081, 5082, 5083, 5084, 5085, 5086, 5087, 5088, 5089,
+    5090, 5092, 5093, 5094, 5095, 5096, 5097, 5098,
+    5100, 5101, 5102, 5103, 5104, 5199,
+    8765, 8766, 11434,
+})
 MIN_PORT, MAX_PORT = 1024, 65535
 MAX_PIN_CHARS = 64
 ADMIN_IDLE_S = 600

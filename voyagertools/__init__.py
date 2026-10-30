@@ -9,4 +9,5 @@ Outputs: none at import time.
 """
 
 __all__ = ["paramsstore"]
-__version__ = "0.1.0"
+# Kept equal to module.yaml's version field; tests/test_version.py pins the two together.
+__version__ = "0.5.0"
