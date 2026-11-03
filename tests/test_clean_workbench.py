@@ -72,9 +72,16 @@ class Walk(unittest.TestCase):
         self.assertEqual(found["folders"], [])
 
     def test_depth_bound(self):
-        self.mk("a", "b", "c", "d", "e", "ZZZ_T4_3D")
+        # One level deeper than MAX_WALK_DEPTH allows (5 since the Voyager 1 stage, 2026-11-03).
+        self.mk("a", "b", "c", "d", "e", "f", "ZZZ_T4_3D")
         found = cw.find_processing_folders([self.root])
         self.assertEqual(found["folders"], [])
+
+    def test_a_batch_in_the_voyager1_stage_is_found(self):
+        self.mk("voyager1_stage", "batch_20261104-090000", "turn001", "MRS_T1_3D")
+        self.mk("voyager1_stage", "batch_20261104-090000", "turn002", "TCRMP_2024_PBL", "FLC_T3_3D")
+        found = cw.find_processing_folders([self.root])
+        self.assertEqual(sorted(os.path.basename(f["path"]) for f in found["folders"]), ["FLC_T3_3D", "MRS_T1_3D"])
 
     def test_missing_root_reported_not_raised(self):
         found = cw.find_processing_folders([os.path.join(self.root, "nope")])

@@ -41,8 +41,10 @@ from datetime import datetime, timedelta, timezone
 PROCESSING_FOLDER_NAME = re.compile(r"^[A-Za-z0-9]+_T[0-9]+_3D\Z")
 LOCK_NAME = ".processing.lock"
 # How deep under a Workbench root the walk looks for processing folders:
-# <root>/<batch>/turnNNN/<season>/<folder> is four levels down.
-MAX_WALK_DEPTH = 4
+# <root>/<batch>/turnNNN/<season>/<folder> is four levels down, and a batch in
+# the Voyager 1 stage (<root>/voyager1_stage/<batch>/..., nas.yaml
+# defaults.voyager1_stage_root, 2026-11-03) adds one level.
+MAX_WALK_DEPTH = 5
 # A walk that meets more entries than this stops and reports it, so a
 # Workbench with a runaway tree never hangs the page.
 MAX_WALK_ENTRIES = 50000
