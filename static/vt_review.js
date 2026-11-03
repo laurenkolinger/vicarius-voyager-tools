@@ -71,9 +71,13 @@
   var LINE_NO_EDITOR = "no editor on record";
   var AST_ZONE = "America/Puerto_Rico"; // Atlantic Standard Time all year, no daylight saving
   var AST_OFFSET = "-04:00";
-  var DECISIONS = ["upload", "return", "restart"];
+  var DECISIONS = ["upload", "return", "restart", "scratch"];
   var DECISION_BACK = "back_to_review";
   var DECISION_RESTART = "restart";
+  var DECISION_SCRATCH = "scratch";
+  // Back to the ordering queue moves the bench copy aside under this folder
+  // of the edit bench (manualedit.transfers.SCRATCH_SUPERSEDED_DIR), never deleting it.
+  var SCRATCH_SUPERSEDED_DIR = "_superseded";
   var STATE_RESTARTING = "restarting";
   var STATE_UPLOADING = "uploading";
   var STATUS_EDITING = "editing";       // registry manual_edit_status values in program A's intervals
@@ -95,12 +99,14 @@
   // B's start over moves the bench folder aside as <folder>_restart_<YYYYMMDD-HHMMSS> (jobstore.RESTART_ASIDE_MARK).
   var RESTART_ASIDE_MARK = "_restart_";
 
-  var DECISION_LABELS = { upload: "Mark for upload", return: "Send back with instructions", restart: "Start over" };
+  var DECISION_LABELS = { upload: "Mark for upload", return: "Send back with instructions", restart: "Start over",
+                          scratch: "Back to the ordering queue" };
   var RESUME_LABEL = "Resume start over";
   var RESULT_WORDS = { upload: "Marked for upload", return: "Sent back to the editor", restart: "Start over recorded",
-                       back_to_review: "Moved back to admin review" };
-  // The transect state each recorded decision moves to (spec B 4.3); an upload started at once is uploading.
-  var STATE_AFTER = { upload: "upload", return: "editing", restart: "restarting" };
+                       scratch: "Back to the ordering queue", back_to_review: "Moved back to admin review" };
+  // The transect state each recorded decision moves to (spec B 4.3, scratch
+  // added by chain decision 2026-11-03); an upload started at once is uploading.
+  var STATE_AFTER = { upload: "upload", return: "editing", restart: "restarting", scratch: "scratched" };
   var RESTART_STAGE_WORDS = { space: "the free space check", aside: "the move aside",
                               pulling: "the pull of the fresh copy", verified: "the verify of the fresh copy" };
   var LEVEL_WORDS = { ok: "passed", warn: "warned", stop: "failed" };
@@ -108,11 +114,13 @@
   var LEVEL_ROLES = { ok: "check-passed", warn: "role-attention", stop: "role-failed" };
   var STATE_WORDS = { todo: "not started", editing: "on the edit bench", review: "admin review",
                       upload: "marked for upload", uploading: "uploading to the Shelf",
-                      restarting: "starting over", done: "uploaded" };
+                      restarting: "starting over", done: "uploaded", scratched: "back in the ordering queue" };
   // The chip of each transect state: the atlas matrix colour of the registry status that state
   // writes (manualedit.jobstore.REGISTRY_STATUS_OF_STATE), from the shared stage chips of
   // static/vicarius_roles.css, so the review reads in the colours of the matrix beside it.
-  // static/vt_timelines.js uses the same map (tests/test_review_pins.py compares them).
+  // static/vt_timelines.js uses the same map (tests/test_review_pins.py compares them). Scratched
+  // carries no entry: it writes no registry status (a full reset, not a status mark), so its chip
+  // falls back to role-empty, same as any state this map does not name.
   var STATE_ROLES = { todo: "stage-bench", editing: "stage-bench", review: "stage-review", upload: "stage-upload",
                       uploading: "stage-upload", restarting: "stage-bench", done: "stage-edited" };
   var ROLE_STOPPED = "role-failed";     // a start over that stopped, as the queue's Start over stopped row shows it
@@ -120,16 +128,23 @@
                      align: "Alignment", steps: "Checklist" };
   var KIND_WORDS = { editor_explanation: "Editor explanation", check_note: "Check note", admin_review: "Admin review",
                      return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale" };
-  var NOTE_DECISION_WORDS = { upload: "Marked for upload", return: "Sent back to the editor", restart: "Start over" };
+  var NOTE_DECISION_WORDS = { upload: "Marked for upload", return: "Sent back to the editor", restart: "Start over",
+                              scratch: "Back to the ordering queue" };
+  // The fourth decision reads differently enough from the other three (it
+  // ends the job's hold on the transect instead of continuing it) that it
+  // carries its own tooltip beside TIPS.choice's one for the group.
+  var RADIO_TIPS = { scratch: "Choose this when the step 1 build cannot be saved by editing. VICARIUS moves the " +
+    "bench copy aside, clears the transect's step 0 and step 1 atlas records and puts it last in the Voyager 1 " +
+    "processing order for a fresh run." };
 
   var LINES = {
-    decision: "Choose Mark for upload, Send back with instructions or Start over.",
+    decision: "Choose Mark for upload, Send back with instructions, Start over or Back to the ordering queue.",
     initials: "Type your initials, two to four letters, for example LO.",
     initialsPanel: "Type your initials, two to four letters, at the top of the panel.",
     noReport: "Write the admin report before recording a decision.",
     longReport: "Keep the admin report to 4,000 characters.",
     nul: "Remove the NUL character from the text before recording.",
-    needInstructions: "Write the instructions to the editor for a send back or a start over.",
+    needInstructions: "Write the instructions for a send back, a start over or Back to the ordering queue.",
     longInstructions: "Keep the instructions to the editor to 2,000 characters.",
     instructionsOnUpload: "Clear the instructions to the editor, or choose Send back with instructions.",
     startUpload: "Untick Start the upload now, which goes only with Mark for upload.",
@@ -160,16 +175,21 @@
       "from the atlas status changes, so time in editing includes days with Metashape closed.",
     notes: "VICARIUS keeps every explanation, check note, admin report and instruction written about this " +
       "transect, grouped by edit round.",
-    decision: "An admin records one of three decisions for the transect. VICARIUS writes the decision and the " +
+    decision: "An admin records one of four decisions for the transect. VICARIUS writes the decision and the " +
       "report to the atlas record, and the matrix changes colour.",
     initials: "Type your initials, two to four letters. VICARIUS signs the open in Metashape and the decision " +
       "with them.",
     report: "Write what the review found. VICARIUS keeps the report in the transect's notes, where every " +
       "atlas viewer can read it.",
     choice: "Choose what happens next: Mark for upload queues the transect for the Shelf, Send back returns it to " +
-      "the editor, Start over pulls a fresh copy from the Shelf. VICARIUS raises the edit round for the last two.",
-    instructions: "Write what the editor must change, for a send back or a start over. " +
-      "The walkthrough shows these instructions to the editor when the transect returns.",
+      "the editor, Start over pulls a fresh copy from the Shelf, and Back to the ordering queue sends it for a " +
+      "fresh Voyager 1 run when the build itself cannot be saved. VICARIUS raises the edit round for send back " +
+      "and start over only.",
+    instructions: "Write what must change next, for a send back, a start over or Back to the ordering queue. " +
+      "VICARIUS shows these instructions to the editor when the transect returns, or keeps them on the atlas " +
+      "record for the next Voyager 1 run.",
+    scratchConfirm: "Move the bench copy aside, reset the transect's atlas record and put it last in the " +
+      "Voyager 1 processing order now.",
     startUpload: "Tick this to start uploading the transect to the Shelf as soon as it is marked for upload. " +
       "VICARIUS refuses while Metashape still holds the project.",
     record: "Record the chosen decision with the report. VICARIUS reads the review record again first and records " +
@@ -333,6 +353,17 @@
       " followed by the date and time of the move, and pulls a fresh copy from " + (source || "the Shelf") + ".";
   }
 
+  // The sentence of the Back to the ordering queue confirmation: the bench
+  // folder moving aside under _superseded (never deleted), and the other two
+  // things the decision does once it is recorded.
+  function scratchConfirmText(d) {
+    var folder = String(d.processing_folder || "");
+    var benchPath = String((isObject(d.on_bench) && d.on_bench.path) || folder);
+    return "VICARIUS moves " + benchPath + " aside under " + SCRATCH_SUPERSEDED_DIR +
+      "/ followed by the date and time of the move, clears this transect's step 0 and step 1 atlas records, " +
+      "and puts it last in the Voyager 1 processing order.";
+  }
+
   // Where a start over stopped, then its recorded error as a sentence of its own.
   function resumeLine(d) {
     var restart = isObject(d.restart) ? d.restart : {};
@@ -444,10 +475,13 @@
   var helpers = { esc: esc, editedByText: editedByText,
                   levelWord: levelWord, roundLabel: roundLabel, astText: astText, spanText: spanText,
                   resultLine: resultLine, readyToRecord: readyToRecord, projectUrl: projectUrl, limitsLine: limitsLine,
-                  restartConfirmText: restartConfirmText, stateTimes: stateTimes, roundGroups: roundGroups,
+                  restartConfirmText: restartConfirmText, scratchConfirmText: scratchConfirmText,
+                  stateTimes: stateTimes, roundGroups: roundGroups,
                   queueMeta: queueMeta, transectWords: transectWords, resumeLine: resumeLine, resumeTexts: resumeTexts,
                   stateBadge: stateBadge, refusalText: refusalText, STATE_ROLES: STATE_ROLES, LEVEL_ROLES: LEVEL_ROLES,
-                  TIPS: TIPS, LINES: LINES };
+                  TIPS: TIPS, LINES: LINES, DECISIONS: DECISIONS, DECISION_LABELS: DECISION_LABELS,
+                  RADIO_TIPS: RADIO_TIPS, STATE_WORDS: STATE_WORDS, NOTE_DECISION_WORDS: NOTE_DECISION_WORDS,
+                  RESULT_WORDS: RESULT_WORDS, STATE_AFTER: STATE_AFTER };
   if (typeof module === "object" && module && module.exports) module.exports = helpers;
   if (typeof window === "undefined") return;
 
@@ -649,14 +683,21 @@
 
   function radiosHtml(ids, chosen) {
     return '<span class="opts" role="radiogroup" aria-labelledby="' + ids.choice + '">' + DECISIONS.map(function (key) {
-      return '<label class="opt"><input type="radio" name="' + ids.choice + '" value="' + key +
-        '" data-review-field="decision"' + (chosen === key ? " checked" : "") + "> " + esc(DECISION_LABELS[key]) + "</label>";
+      var tip = RADIO_TIPS[key] ? ' title="' + esc(RADIO_TIPS[key]) + '"' : "";
+      return '<label class="opt"><input type="radio" name="' + ids.choice + '" value="' + key + '"' + tip +
+        ' data-review-field="decision"' + (chosen === key ? " checked" : "") + "> " + esc(DECISION_LABELS[key]) + "</label>";
     }).join("") + "</span>";
   }
 
+  // The confirm block is shared by Start over and Back to the ordering
+  // queue, both two-step decisions: decide() fills data-review-part
+  // "confirm-text" and the button's label and title for whichever of the
+  // two is chosen, and records data-review-confirm-decision so the confirm
+  // button posts that one. The markup below is Start over's own text and
+  // label, overwritten before the block is ever shown for the other decision.
   function confirmHtml(d, resume, shelf) {
-    return '<div class="vt-review-confirm" data-review-part="confirm" role="group" aria-label="Confirm the start over" hidden>' +
-      "<p>" + esc(restartConfirmText(d, resume, shelf)) + "</p>" +
+    return '<div class="vt-review-confirm" data-review-part="confirm" role="group" aria-label="Confirm the next step" hidden>' +
+      '<p data-review-part="confirm-text">' + esc(restartConfirmText(d, resume, shelf)) + "</p>" +
       '<div class="vt-review-confirm-acts"><button type="button" class="btn btn-mini btn-danger" ' +
       'data-review-action="restart-confirm" title="' + esc(resume ? TIPS.resumeConfirm : TIPS.restartConfirm) + '">' +
       (resume ? "Resume now" : "Start over now") + "</button>" +
@@ -975,7 +1016,9 @@
         .forEach(function (f) { f.disabled = true; });
       var next = uploadId ? STATE_UPLOADING : STATE_AFTER[sent.decision];
       var chipBox = part("state");
-      if (chipBox && next) chipBox.innerHTML = stateHtml(STATE_ROLES[next], STATE_WORDS[next]);
+      // scratched carries no STATE_ROLES entry (it writes no registry status); its chip falls
+      // back to role-empty, the same neutral chip an unrecognised state reads as (stateBadge).
+      if (chipBox && next) chipBox.innerHTML = stateHtml(STATE_ROLES[next] || "role-empty", STATE_WORDS[next]);
       var said = resultLine({ decision: sent.decision, by: sent.initials, at: astStamp(new Date()) }) +
         (uploadError ? " " + String(uploadError) : "");
       setLine(said, "done");
@@ -995,6 +1038,26 @@
       return "";
     }
 
+    // The confirm block's text and button for whichever two-step decision is
+    // chosen (Start over or Back to the ordering queue); the confirm button's
+    // own click handler reads data-review-confirm-decision back to know which
+    // one to post.
+    function fillConfirm(confirm, decision, resume) {
+      var text = part("confirm-text");
+      if (text) {
+        text.textContent = decision === DECISION_SCRATCH ? scratchConfirmText(st.dossier || {})
+          : restartConfirmText(st.dossier || {}, resume, shelf);
+      }
+      var button = root.querySelector('[data-review-action="restart-confirm"]');
+      if (button) {
+        button.textContent = decision === DECISION_SCRATCH ? "Back to the ordering queue now"
+          : (resume ? "Resume now" : "Start over now");
+        button.title = decision === DECISION_SCRATCH ? TIPS.scratchConfirm
+          : (resume ? TIPS.resumeConfirm : TIPS.restartConfirm);
+      }
+      confirm.setAttribute("data-review-confirm-decision", decision);
+    }
+
     function decide() {
       if (st.busy || st.recorded || !st.dossier) return;
       var decision = chosenDecision();
@@ -1007,8 +1070,11 @@
         if (initialsMiss) checkedInitials(null);
         return;
       }
-      if (decision === DECISION_RESTART) {
-        if (confirm) confirm.hidden = false;
+      if (decision === DECISION_RESTART || decision === DECISION_SCRATCH) {
+        if (confirm) {
+          fillConfirm(confirm, decision, isResume(st.dossier || {}));
+          confirm.hidden = false;
+        }
         setLine("");
         setBusy(st.busy);
         return;
@@ -1090,9 +1156,11 @@
       else if (action === "back") backToReview();
       else if (action === "restart-cancel") { part("confirm").hidden = true; setBusy(st.busy); }
       else if (action === "restart-confirm") {
-        var checked = readyToRecord(formFor(DECISION_RESTART));
+        var confirmBox = part("confirm");
+        var pending = (confirmBox && confirmBox.getAttribute("data-review-confirm-decision")) || DECISION_RESTART;
+        var checked = readyToRecord(formFor(pending));
         if (!checked.ok) { setLine(checked.line === LINES.initials ? initialsLine() : checked.line, "error"); return; }
-        part("confirm").hidden = true;
+        confirmBox.hidden = true;
         record(checked);
       }
       else if (action === "reload") { saveDraft(); load(); }

@@ -80,7 +80,8 @@ class Helpers(unittest.TestCase):
         panel_line = run_node("return h.LINES.initialsPanel;")
         self.assertEqual(panel_line, "Type your initials, two to four letters, at the top of the panel.")
         self.assertEqual(cases[1]["line"], "Write the admin report before recording a decision.")
-        self.assertEqual(cases[3]["line"], "Write the instructions to the editor for a send back or a start over.")
+        self.assertEqual(cases[3]["line"],
+                         "Write the instructions for a send back, a start over or Back to the ordering queue.")
         for case in cases[1:11] + cases[12:]:
             self.assertTrue(case["line"].endswith(".") and not case["line"].startswith("You"), case)
 
@@ -145,6 +146,50 @@ class Helpers(unittest.TestCase):
         self.assertTrue(out[1].endswith("and pulls a fresh copy from the Shelf."), out[1])
         self.assertEqual(out[2], "VICARIUS resumes the start over of MRS_T2_3D from the move aside.")
         self.assertEqual(out[3], "VICARIUS resumes the start over of MRS_T2_3D from the stage it reached.")
+
+    def test_the_fourth_decision_is_offered_with_its_own_tooltip_and_requires_instructions(self):
+        """Back to the ordering queue (manual_edit chain decision 2026-11-03)."""
+        self.assertEqual(run_node("return h.DECISIONS;"), ["upload", "return", "restart", "scratch"])
+        self.assertEqual(run_node("return h.DECISION_LABELS.scratch;"), "Back to the ordering queue")
+        tip = run_node("return h.RADIO_TIPS.scratch;")
+        self.assertTrue(tip.startswith("Choose this"), tip)
+        self.assertIn("VICARIUS", tip)
+        self.assertTrue(tip.endswith("."), tip)
+        self.assertFalse(tip.lower().startswith("you"), tip)
+        cases = run_node("""return [
+          h.readyToRecord({decision: "scratch", report: "Not top-down, cannot scale.", instructions: "   ",
+                           initials: "LO"}),
+          h.readyToRecord({decision: "scratch", report: "Not top-down, cannot scale.",
+                           instructions: "Refly the site top down next time.", initials: "LO"})
+        ];""")
+        self.assertFalse(cases[0]["ok"])
+        self.assertEqual(cases[0]["line"],
+                         "Write the instructions for a send back, a start over or Back to the ordering queue.")
+        self.assertTrue(cases[1]["ok"], cases[1])
+        self.assertEqual(cases[1]["body"],
+                         {"decision": "scratch", "report": "Not top-down, cannot scale.",
+                          "instructions": "Refly the site top down next time.", "initials": "LO",
+                          "start_upload": False})
+
+    def test_the_scratch_confirmation_names_the_bench_folder_and_where_it_goes(self):
+        out = run_node("""return h.scratchConfirmText(
+          {processing_folder: "BIT_T2_3D", on_bench: {path: "/bench/BIT_T2_3D"}});""")
+        self.assertTrue(out.startswith("VICARIUS moves /bench/BIT_T2_3D aside under _superseded/"), out)
+        self.assertIn("step 0 and step 1", out)
+        self.assertIn("Voyager 1 processing order", out)
+        self.assertTrue(out.endswith("."), out)
+
+    def test_scratch_result_note_and_state_words_are_defined(self):
+        out = run_node("""return {
+          result: h.resultLine({decision: "scratch", by: "LO", at: "2026-11-03T16:40:00-04:00"}),
+          note: h.NOTE_DECISION_WORDS.scratch, state: h.STATE_WORDS.scratched, after: h.STATE_AFTER.scratch};""")
+        self.assertEqual(out["result"], "Back to the ordering queue by LO at 2026-11-03 16:40 AST.")
+        self.assertEqual(out["note"], "Back to the ordering queue")
+        self.assertEqual(out["state"], "back in the ordering queue")
+        self.assertEqual(out["after"], "scratched")
+        # scratched carries no STATE_ROLES entry (its chip falls back to role-empty); confirmed
+        # here so a future edit that adds one updates this pin deliberately, not by accident.
+        self.assertNotIn("scratched", run_node("return h.STATE_ROLES;"))
 
     def test_the_resume_line_and_the_texts_a_resume_posts_again(self):
         out = run_node("""return {
@@ -306,7 +351,25 @@ class SourceGuards(unittest.TestCase):
         self.assertFalse(BANNED_WORD.search(js))
         self.assertFalse(any(d in js for d in DASHES))
         tips = js[js.index("var TIPS = {"):js.index("};", js.index("var TIPS = {"))]
-        texts = ["".join(parts) for parts in re.findall(r'^\s+[a-zA-Z]+: "([^"]+)"(?: \+\n\s+"([^"]+)")?', tips, re.M)]
+        # Each tip is one or more quoted lines joined by " +\n"; a tip is not
+        # capped at two source lines (the house rule caps sentences, checked
+        # below by counting ". ", not JS lines), so this collects every
+        # continuation instead of stopping after the first one.
+        texts = []
+        for key in re.finditer(r'^\s+[a-zA-Z]+: "', tips, re.M):
+            pos = key.end() - 1
+            pieces = []
+            while True:
+                piece = re.match(r'"([^"]*)"', tips[pos:])
+                if not piece:
+                    break
+                pieces.append(piece.group(1))
+                pos += piece.end()
+                cont = re.match(r'\s*\+\s*\n\s*', tips[pos:])
+                if not cont:
+                    break
+                pos += cont.end()
+            texts.append("".join(pieces))
         self.assertGreaterEqual(len(texts), 12)
         for text in texts:
             with self.subTest(tip=text[:40]):

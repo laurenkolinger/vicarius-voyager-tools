@@ -166,7 +166,7 @@ class ReviewChain(BaseCase):
         self.assertEqual(fragment.status_code, 200, fragment.get_json())
         self.assertIn(f'data-shelf-location="{self.record["rows"][0]["shelf_location"]}"', fragment.get_json()["html"])
         dossier = self.client.get(self.base + "/dossier").get_json()["dossier"]
-        self.assertEqual(dossier["decisions"], ["upload", "return", "restart"])
+        self.assertEqual(dossier["decisions"], ["upload", "return", "restart", "scratch"])
         r = self.review("return")
         self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual(self.statuses(), {"editing"})

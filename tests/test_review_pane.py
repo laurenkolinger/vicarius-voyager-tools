@@ -9,7 +9,7 @@ Purpose: Drives the review content of one transect (window.VoyagerTools.
          atlas's review sidecar mounts it (the rendered review fragment in a
          440 px host) and the way the queue pane mounts it (under the list,
          signed with the panel's initials). Covered: the review record shown
-         read only with hostile text as text, the three radios and the rows
+         read only with hostile text as text, the four radios and the rows
          each shows, local validation before posting, each decision's body,
          the Start over confirmation, the stale re-read, a 409, a locked
          answer with the typed text kept, Open in Metashape, Back to admin
@@ -80,7 +80,7 @@ DOSSIER = {
                "at": "2026-09-27T09:25:00-04:00"}],
     "notes_error": "", "history": [], "admin_opened_after_checks": True,
     "on_bench": {"path": BENCH, "exists": True}, "upload_id": None,
-    "decisions": ["upload", "return", "restart"], "can_return_to_review": False,
+    "decisions": ["upload", "return", "restart", "scratch"], "can_return_to_review": False,
 }
 INTERVALS = {"job_id": JOB, "psx": PSX, "notes": [], "intervals": {
     IDS[0]: [{"value": "editing", "seconds": 3600, "open": False}, {"value": "review", "seconds": 600, "open": False},
@@ -195,7 +195,7 @@ class SidecarReview(ReviewCase):
         check(results, 'initials_seeded', fld('initials').value === 'LO', fld('initials').value);
         check(results, 'initials_above_open', !!(fld('initials').compareDocumentPosition(act('open')) & Node.DOCUMENT_POSITION_FOLLOWING));
         var radios = qa('[data-review-field="decision"]').map(function (r) { return r.parentNode.textContent.trim(); });
-        check(results, 'radios', JSON.stringify(radios) === '["Mark for upload","Send back with instructions","Start over"]', JSON.stringify(radios));
+        check(results, 'radios', JSON.stringify(radios) === '["Mark for upload","Send back with instructions","Start over","Back to the ordering queue"]', JSON.stringify(radios));
         check(results, 'record_disabled_until_chosen', act('record').disabled === true);
         check(results, 'rows_hidden_until_chosen', q('[data-review-row="start_upload"]').hidden && q('[data-review-row="instructions"]').hidden);
         choose('upload');
@@ -266,7 +266,7 @@ class SidecarReview(ReviewCase):
         check(results, 'initials', line() === 'Type your initials, two to four letters, for example LO.', line());
         check(results, 'initials_focused', document.activeElement === fld('initials'));
         choose('return'); fill('Scale is off.', '   ', 'LO'); act('record').click();
-        check(results, 'instructions_required', line() === 'Write the instructions to the editor for a send back or a start over.', line());
+        check(results, 'instructions_required', line() === 'Write the instructions for a send back, a start over or Back to the ordering queue.', line());
         fill('<img src=x onerror=alert(1)>', new Array(2002).join('x'), 'LO'); act('record').click();
         check(results, 'instructions_long', line() === 'Keep the instructions to the editor to 2,000 characters.', line());
         check(results, 'nothing_posted', posts('/review').length === 0 && calls('GET', PROJECT + '/dossier').length === 1);
@@ -339,6 +339,37 @@ class SidecarReview(ReviewCase):
         check(results, 'restart_chip', part('state').textContent === 'starting over', part('state').textContent);
         """.replace("__BENCH__", BENCH).replace("__SHELF__", SHELF)
         self.run_review("rv_return_restart", steps, routes)
+
+    def test_back_to_the_ordering_queue(self):
+        """Back to the ordering queue (manual_edit chain decision 2026-11-03) asks first, like Start over."""
+        routes = self.routes()
+        routes["POST " + PROJECT + "/review"] = [{"body": {"job": {}, "upload_id": None,
+                                                           "scratch": {"aside": BENCH + "/../_superseded/x/MRS_T2_3D",
+                                                                       "rows_reset": IDS,
+                                                                       "queue_positions": {IDS[0]: 9, IDS[1]: 10},
+                                                                       "warnings": []}}}]
+        steps = r"""
+        await mountFresh();
+        check(results, 'tooltip_present', q('[data-review-field="decision"][value="scratch"]').title.indexOf('step 1 build cannot be saved') !== -1,
+              q('[data-review-field="decision"][value="scratch"]').title);
+        choose('scratch'); fill('Not top-down, cannot scale.', 'Refly the site top down next time.', 'LO');
+        act('record').click();
+        var confirm = part('confirm');
+        check(results, 'asks_first', posts('/review').length === 0 && confirm && !confirm.hidden);
+        check(results, 'names_bench_and_superseded', confirm.textContent.indexOf('__BENCH__') !== -1 &&
+              confirm.textContent.indexOf('_superseded/') !== -1, confirm.textContent);
+        check(results, 'names_queue', confirm.textContent.indexOf('Voyager 1 processing order') !== -1, confirm.textContent);
+        check(results, 'button_label', act('restart-confirm').textContent === 'Back to the ordering queue now', act('restart-confirm').textContent);
+        act('restart-cancel').click();
+        check(results, 'cancel', part('confirm').hidden && act('record').disabled === false);
+        act('record').click(); act('restart-confirm').click();
+        check(results, 'recorded', await waitFor(function () { return window.__DECISIONS__.length === 1; }), line());
+        check(results, 'scratch_body', posts('/review')[0].body.decision === 'scratch' &&
+              posts('/review')[0].body.instructions === 'Refly the site top down next time.');
+        check(results, 'chip', part('state').textContent === 'back in the ordering queue', part('state').textContent);
+        check(results, 'result_line', line().indexOf('Back to the ordering queue by LO at') === 0, line());
+        """.replace("__BENCH__", BENCH)
+        self.run_review("rv_scratch", steps, routes)
 
     def test_stale_conflict_and_reread_error(self):
         stale = [{"body": {"dossier": DOSSIER}}, {"body": {"dossier": dossier(round=2)}}, {"body": {"dossier": DOSSIER}}]
