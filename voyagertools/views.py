@@ -66,7 +66,7 @@ URL_PREFIX = "/voyager-tools"
 MODULE_SLUG = "voyager_tools"
 DISPLAY_NAME = "Atlas control panel"
 UI_STYLE = "voyager_tools"
-ASSET_VERSION = "20261021f"
+ASSET_VERSION = "20261105a"
 ROOT_SECTION_PREFIX = '<section class="voyager-tools"'
 STATIC_JS = "voyager_tools.js"
 STATIC_SETTINGS_JS = "vt_settings.js"  # the settings and desktop panes (program C spec 5.3)
@@ -74,10 +74,11 @@ STATIC_UPLOADS_JS = "vt_uploads.js"  # the Uploads pane (milestone C7)
 STATIC_TIMELINES_JS = "vt_timelines.js"  # the Timelines pane (milestone C8)
 STATIC_REVIEW_JS = "vt_review.js"  # the Review queue pane and VoyagerTools.mountReview (milestone C6)
 STATIC_V1RUNS_JS = "vt_v1runs.js"  # the Voyager 1 batch pane (flush, move, batch Shelf)
+STATIC_EDIT_ROWS_JS = "vt_edit_rows.js"  # the Edit rows pane (T20261104-170721: find a row, rename it, toggle process)
 STATIC_CSS = "voyager_tools.css"
 # Load order: the pane seam first, then one script per group of panes.
 PANEL_SCRIPTS = (STATIC_JS, STATIC_SETTINGS_JS, STATIC_UPLOADS_JS, STATIC_TIMELINES_JS, STATIC_REVIEW_JS,
-                 STATIC_V1RUNS_JS)
+                 STATIC_V1RUNS_JS, STATIC_EDIT_ROWS_JS)
 # The review fragment (program C spec 4.11) loads the pane seam, the upload
 # window its Start the upload now opens (vt_uploads.js), and the review content.
 REVIEW_SCRIPTS = (STATIC_JS, STATIC_UPLOADS_JS, STATIC_REVIEW_JS)
@@ -179,6 +180,19 @@ def _registry_module():
     if path not in sys.path:
         sys.path.insert(0, path)
     return importlib.import_module("registry")
+
+
+def _naming3d_module():
+    """The readable-id grammar library, imported from REGISTRY_LIB_DIR beside registry.py.
+
+    The Edit rows pane validates a rename with it before calling
+    registry.rename_id, the same check atlas_views.api_edit makes on the
+    harness side of the same field.
+    """
+    path = str(REGISTRY_LIB_DIR)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    return importlib.import_module("naming3d")
 
 
 def _jobstore_module():
@@ -1682,6 +1696,97 @@ def api_v1runs_shelf():
     answer = _driver_call("set_batch_shelf", shelf, who, reason)
     current_app.logger.info(LOG_V1RUNS, "Shelf change to", shelf, who, reason)
     return jsonify(answer)
+
+
+# --- edit rows: find a row by its readable id, rename it, or toggle whether Voyager 1 processes it -------
+#
+# T20261104-170721: the table carried a position chip, a RENAME button and
+# a process checkbox on every one of its 390 rows; this pane is their one
+# admin replacement. Both writes go through the same registry calls and the
+# same validation atlas_views.api_edit applies to the same two fields
+# (readable_id, process) on the harness side of the same registry, so a row
+# can never be in one state from the table's edit route and another from
+# this one. The processing order editor is unrelated and stays on the Atlas
+# edit pane (tool 1, above): this pane never reorders a row.
+
+EDIT_ROW_FIELDS = ("readable_id", "process")
+
+
+def _edit_row_payload(row: Mapping, registry) -> dict:
+    """The small shape the Edit rows pane needs: identity, the process flag, and whether a run holds it live."""
+    return {
+        "readable_id": row["readable_id"],
+        "site": row.get("site", ""),
+        "site_name": deps.site_name(row.get("site", "")),
+        "transect": row.get("transect", ""),
+        "year": row.get("year", ""),
+        "season_token": row.get("season_token", ""),
+        "process": row.get("process", ""),
+        "running": registry.run_state(row) == "running",
+    }
+
+
+@voyager_tools_bp.route("/api/edit-row", methods=["GET"])
+@guarded
+def api_edit_row_find():
+    """Find one row by its exact readable id (?readable_id=): {row: ...}, or 404 when none matches."""
+    readable_id = _text({"readable_id": request.args.get("readable_id")}, "readable_id", required=True, max_chars=200)
+    registry = deps.registry()
+    row = registry.get(readable_id)
+    if row is None:
+        raise RequestError(f"{readable_id} is not in the registry.", HTTP_NOT_FOUND)
+    return jsonify({"row": _edit_row_payload(row, registry)})
+
+
+@voyager_tools_bp.route("/api/edit-row", methods=["POST"])
+@guarded
+def api_edit_row_save():
+    """Rename a row or flip its process flag: {readable_id, field, value, initials}; the updated row.
+
+    field is "readable_id" (value the new id) or "process" (value true or
+    false). A row a live run holds is refused for either field, the same
+    guard atlas_views.api_edit applies before its own rename or upsert; a
+    rename is pre-validated with naming3d.id_parts, the same grammar check
+    the harness route makes, so the two never disagree about what a
+    well-formed readable id is.
+    """
+    body = _json_body()
+    old_id = _readable_id(body)
+    field = _text(body, "field", required=True, max_chars=40)
+    if field not in EDIT_ROW_FIELDS:
+        raise RequestError(f"field must be one of {', '.join(EDIT_ROW_FIELDS)}.")
+    actor = _actor(_initials(body))
+    registry = deps.registry()
+    row = registry.get(old_id)
+    if row is None:
+        raise RequestError(f"{old_id} is not in the registry.", HTTP_NOT_FOUND)
+    if registry.run_state(row) == "running":
+        raise RequestError(f"{old_id} is processing right now. Editing unlocks when the run stops.", HTTP_CONFLICT)
+
+    if field == "readable_id":
+        new_id = _text(body, "value", required=True, max_chars=200)
+        try:
+            _naming3d_module().id_parts(new_id)
+        except ValueError:
+            raise RequestError(
+                f"{new_id} is not a well-formed readable id (SITE_T#_YEARtoken, token _pbl or ann).")
+        try:
+            registry.rename_id(old_id, new_id, actor)
+        except KeyError:
+            raise RequestError(f"{old_id} is not in the registry.", HTTP_NOT_FOUND)
+        except ValueError as exc:
+            # Past the grammar check above, rename_id's only two ValueErrors
+            # are a live run and a name collision; both are a 409, the same
+            # pairing atlas_views.api_edit answers for this field.
+            raise RequestError(str(exc), HTTP_CONFLICT)
+        row = registry.get(new_id)
+    else:
+        value = body.get("value")
+        if not isinstance(value, bool):
+            raise RequestError("value must be true or false.")
+        row = registry.upsert(old_id, {"process": "true" if value else "false"}, actor)
+
+    return jsonify({"row": _edit_row_payload(row, registry)})
 
 
 __all__ = [
