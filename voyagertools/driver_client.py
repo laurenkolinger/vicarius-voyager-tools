@@ -146,16 +146,19 @@ def _error_sentence(body: bytes) -> str | None:
 
 
 class DriverClient:
-    """Calls the driver for lane voyager1.
+    """Calls the driver, for lane voyager1 unless told otherwise.
 
     Parameters:
         base_url: the driver address; None reads VOX_DRIVER_URL at construction.
         opener: a urllib opener (a test passes a fake); None uses urllib's default.
+        lane: the lane every call's "lane" query parameter names; LANE ("voyager1")
+            when not given, so every caller built before this parameter existed is unchanged.
     """
 
-    def __init__(self, base_url: str | None = None, opener=None):
+    def __init__(self, base_url: str | None = None, opener=None, lane: str = LANE):
         self.base_url = base_url.rstrip("/") if base_url else driver_url()
         self._open = (opener or urllib.request.build_opener()).open
+        self.lane = lane
 
     # -- transport -------------------------------------------------------------
 
@@ -166,14 +169,14 @@ class DriverClient:
         Parameters:
             method: GET, POST or PATCH.
             path: the route, for example /api/status.
-            query: extra query parameters; lane=voyager1 is always added.
+            query: extra query parameters; lane=self.lane is always added.
             body: the JSON body of a POST or PATCH.
             timeout: seconds to wait for the answer.
         Raises:
             DriverError: no answer (unreachable), a refusal (its sentence verbatim for 400, 404 and 409),
                 any other error status, or an answer that is not a JSON object.
         """
-        params = {"lane": LANE}
+        params = {"lane": self.lane}
         params.update(query or {})
         url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -271,3 +274,21 @@ class DriverClient:
         body = {"shelf_root": _text(shelf_root, "shelf_root", MAX_PATH_CHARS),
                 "initials": _text(initials, "initials", 4), "reason": _text(reason, "reason", MAX_REASON_CHARS)}
         return self._request("PATCH", "/api/batch", body=body, timeout=WRITE_TIMEOUT_S)
+
+    def clean_turn(self, batch_id: str, turn_id: int, initials: str) -> dict:
+        """POST /api/phase2/clean_turn (lane voyager2 only): remove one done turn's edited copy.
+
+        The driver itself owns every guard (the turn is done, its deposit passed a strict
+        verify, its own job and the lane's engine are not alive, its copy is still on disk); this
+        client only shapes and sends the request and relays the driver's own answer.
+
+        Parameters:
+            batch_id: the batch folder name, for example "batch_v2_20261103-212345".
+            turn_id: the turn number (1 or more).
+            initials: who asked, two to four letters.
+        Returns:
+            {"status": "cleaned", "cleaned": [...], "kept": ...}.
+        """
+        body = {"batch_id": _text(batch_id, "batch_id", MAX_PATH_CHARS),
+                "turn_id": _positive_int(turn_id, "turn_id"), "initials": _text(initials, "initials", 4)}
+        return self._request("POST", "/api/phase2/clean_turn", body=body, timeout=WRITE_TIMEOUT_S)

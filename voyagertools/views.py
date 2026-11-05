@@ -871,7 +871,15 @@ def _inside_real(path: str, root: str | None) -> bool:
 
 
 def _delete_stage_copy(path: str, stage: str, initials: str, registry) -> dict:
-    """Delete one Voyager 2 stage copy after its plan is redone: {deleted, bytes, kind, log_row, problems}."""
+    """Remove one Voyager 2 stage copy after its plan is redone: {deleted, bytes, kind, log_row, problems}.
+
+    A working copy inside a batch's own run folder (clean_voyager2_stage.turn_of) goes through
+    the driver's POST /api/phase2/clean_turn, which owns every guard (the turn is done, its
+    deposit passed a strict verify, no live job or engine, the results folder never touched);
+    this process never deletes it directly. A loose working copy no batch owns keeps the local
+    anchored delete_folder path. An output folder is never offered here at all: _plan_output's
+    own deletable stays False, so the check above already refuses it.
+    """
     try:
         real, kind = clean_voyager2_stage.anchored(path, stage)
     except (TypeError, ValueError) as exc:
@@ -881,12 +889,23 @@ def _delete_stage_copy(path: str, stage: str, initials: str, registry) -> dict:
                                             deps.remote_snapshot, registry.run_is_live)
     if not folder["deletable"]:
         raise RequestError(f"{real} is not deletable: {folder['detail']}", HTTP_CONFLICT, {"folder": folder})
-    try:
-        result = clean_voyager2_stage.delete_folder(real, stage, registry.run_is_live, deps.rmtree)
-    except ValueError as exc:
-        raise RequestError(str(exc), HTTP_CONFLICT if RUNNING_PHRASE in str(exc) else HTTP_BAD_REQUEST)
-    except OSError as exc:
-        raise RequestError(str(exc), HTTP_SERVER_ERROR)
+    owned = clean_voyager2_stage.turn_of(real, stage) if kind == clean_voyager2_stage.KIND_WORKING_COPY else None
+    if owned is None:
+        try:
+            result = clean_voyager2_stage.delete_folder(real, stage, registry.run_is_live, deps.rmtree)
+        except ValueError as exc:
+            raise RequestError(str(exc), HTTP_CONFLICT if RUNNING_PHRASE in str(exc) else HTTP_BAD_REQUEST)
+        except OSError as exc:
+            raise RequestError(str(exc), HTTP_SERVER_ERROR)
+    else:
+        batch_id, turn_id = owned
+        size_before = clean_workbench.folder_bytes(real)
+        driver_result = _driver_call("clean_turn", batch_id, turn_id, initials, lane="voyager2")
+        if not driver_result.get("cleaned"):
+            raise RequestError(f"{real} was not removed: the driver reported nothing cleaned "
+                               f"(turn {turn_id} of {batch_id} reads {driver_result.get('status')}).",
+                               HTTP_CONFLICT)
+        result = {"deleted": real, "bytes": size_before, "kind": kind}
     row = clean_voyager2_stage.processing_log_row(result["deleted"], folder["shelf_path"], folder["readable_ids"],
                                                   initials, result["bytes"], kind, deps.now_iso)
     return dict(result, log_row=row, problems=_append_log(row))
@@ -1580,18 +1599,23 @@ def api_seasons_save():
 LOG_V1RUNS = "voyager tools: %s %s by %s: %s"
 
 
-def _driver_call(method: str, *args):
+def _driver_call(method: str, *args, lane: str = driver_client.LANE):
     """Call a method of the driver client; a DriverError becomes a RequestError with the driver's sentence.
 
     Parameters:
-        method: the DriverClient method name (status, flush_preview, flush, move_turn, set_batch_shelf).
+        method: the DriverClient method name (status, flush_preview, flush, move_turn,
+            set_batch_shelf, clean_turn).
+        lane: the lane the call's own "lane" query parameter names; voyager1 (the client's own
+            default) unless the caller names another (clean_turn is voyager2 only).
     Returns:
         The parsed JSON object the driver answered.
     Raises:
         RequestError: 400, 404 or 409 as the driver answered, else 502 (unreachable, error status, not JSON).
     """
     try:
-        return getattr(deps.driver_client(), method)(*args)
+        client = deps.driver_client()
+        client.lane = lane
+        return getattr(client, method)(*args)
     except driver_client.DriverError as exc:
         raise RequestError(exc.reason, exc.http_status)
 

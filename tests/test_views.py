@@ -42,6 +42,7 @@ sys.path.insert(0, str(HERE))
 from status_seed import seed_status  # noqa: E402
 
 from manualedit import jobstore  # noqa: E402
+from voyagertools import driver_client as dc  # noqa: E402
 from voyagertools import paramsstore as ps  # noqa: E402
 from voyagertools import rewind as rw  # noqa: E402
 from voyagertools import views  # noqa: E402
@@ -131,6 +132,29 @@ def seed_checkout(root: Path) -> None:
         (root / phase / "DEFAULT").write_text(version + "\n", encoding="utf-8")
 
 
+class FakeDriverClient:
+    """A stand-in for voyagertools.driver_client.DriverClient: no network, ever.
+
+    Records every call on case.driver_calls as (method, *args, self.lane) (views._driver_call
+    sets .lane right after construction, the same way the real client's lane parameter works);
+    answers case.driver_answers[method] ({} when a test names none), or raises
+    case.driver_errors[method] (a driver_client.DriverError) when a test wants a refusal.
+    """
+
+    def __init__(self, case):
+        self.case = case
+        self.lane = "voyager1"
+
+    def _call(self, method, *args):
+        self.case.driver_calls.append((method,) + args + (self.lane,))
+        if method in self.case.driver_errors:
+            raise self.case.driver_errors[method]
+        return self.case.driver_answers.get(method, {})
+
+    def clean_turn(self, batch_id, turn_id, initials):
+        return self._call("clean_turn", batch_id, turn_id, initials)
+
+
 class ToolsCase(unittest.TestCase):
     """A bare app with the blueprint and every seam pointed at temp roots."""
 
@@ -176,6 +200,9 @@ class ToolsCase(unittest.TestCase):
         self.remote = {}
         self.log_rows = []
         self.locked = False
+        self.driver_calls = []
+        self.driver_answers = {}
+        self.driver_errors = {}
 
         self._saved = {k: getattr(views.deps, k) for k in vars(views.deps)}
         d = views.deps
@@ -185,6 +212,9 @@ class ToolsCase(unittest.TestCase):
         d.nas_config = lambda: {"defaults": {"workbench_root": str(self.workbench)}}
         d.workbench_roots = lambda: [str(self.workbench)]
         d.remote_snapshot = lambda path: dict(self.remote.get(path, {}))
+        # Never a real driver_client.DriverClient (a real HTTP call, possibly to a live port):
+        # a test that cares sets self.driver_answers/self.driver_errors and reads self.driver_calls.
+        d.driver_client = lambda: FakeDriverClient(self)
         d.append_processing_log = self.log_rows.append
         d.run_chunk = lambda psx, label, out_dir: rw.run_chunk_script(psx, label, out_dir, fake=True)
         d.site_name = lambda code: {"MRS": "Meri Shoal", "LBH": "Lang Bank Red Hind FSA"}.get(code, "")

@@ -140,6 +140,43 @@ class ClientCalls(unittest.TestCase):
         self.assertEqual(bodies, [{"to": "end"}, {"to": "start"}, {"to": 0}, {"to": 3}])
         self.assertTrue(all(c["path"] == "/api/turns/8/move" and c["method"] == "POST" for c in self.fake.calls))
 
+    def test_clean_turn_defaults_to_lane_voyager1_like_every_other_call(self):
+        self.fake.reply(200, {"status": "cleaned", "cleaned": ["/x"], "kept": "/y"})
+        out = self.client.clean_turn("batch_v2_20261103-212345", 1, "LO")
+        self.assertEqual(out["cleaned"], ["/x"])
+        call = self.fake.calls[0]
+        self.assertEqual((call["method"], call["path"], call["query"]),
+                         ("POST", "/api/phase2/clean_turn", {"lane": ["voyager1"]}))
+        self.assertEqual(call["body"], {"batch_id": "batch_v2_20261103-212345", "turn_id": 1, "initials": "LO"})
+
+    def test_a_client_built_for_lane_voyager2_sends_it_on_every_call(self):
+        client = dc.DriverClient(self.fake.url, lane="voyager2")
+        self.fake.reply(200, {"status": "cleaned", "cleaned": [], "kept": ""})
+        client.clean_turn("batch_v2_20261103-212345", 1, "LO")
+        self.assertEqual(self.fake.calls[0]["query"]["lane"], ["voyager2"])
+        self.fake.reply(200, {"batch": {}})
+        client.status()
+        self.assertEqual(self.fake.calls[1]["query"]["lane"], ["voyager2"], "the lane is the client's, every call")
+
+    def test_lane_set_after_construction_is_honoured_too(self):
+        """views._driver_call's own pattern: deps.driver_client() first, then client.lane = lane."""
+        self.fake.reply(200, {"status": "cleaned", "cleaned": [], "kept": ""})
+        self.client.lane = "voyager2"
+        self.client.clean_turn("batch_v2_20261103-212345", 2, "LO")
+        self.assertEqual(self.fake.calls[0]["query"]["lane"], ["voyager2"])
+
+    def test_clean_turn_argument_validation(self):
+        for bad_batch in (None, "", 5, "x" * 2000):
+            with self.assertRaises(dc.DriverError):
+                self.client.clean_turn(bad_batch, 1, "LO")
+        for bad_turn in (None, 0, -1, "1", 1.5):
+            with self.assertRaises(dc.DriverError):
+                self.client.clean_turn("batch_v2_1", bad_turn, "LO")
+        for bad_initials in (None, "", "x" * 10):
+            with self.assertRaises(dc.DriverError):
+                self.client.clean_turn("batch_v2_1", 1, bad_initials)
+        self.assertEqual(self.fake.calls, [], "a bad argument never reaches the driver")
+
     def test_set_batch_shelf_patches_the_batch(self):
         self.fake.reply(200, {"shelf_root": "/volume5/Archive10_20TB/driver_deposits", "applies_to_turns": [7, 8, 9]})
         out = self.client.set_batch_shelf("/volume5/Archive10_20TB/driver_deposits", "LO", "Archive8 is full")
