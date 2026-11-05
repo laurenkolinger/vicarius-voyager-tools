@@ -406,6 +406,31 @@ class ScaleBackfillRoutes(ToolsCase):
         self.registry.set_facts(rid, "manual_edit", {"scale_bars": "2", "scale_error_mm": error_mm,
                                                       "scale_distance_m": distance_m}, "manual_edit:LO")
 
+    def _write_settings(self, max_mm, max_pct):
+        path = os.path.join(str(self.reg_root), "manual_edit", "settings.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"scale_error_max_mm": max_mm, "scale_error_max_percent": max_pct}, fh)
+
+    def test_dry_run_reads_manual_needed_against_the_admin_set_limits_not_a_hardcoded_pass(self):
+        """Review D2: the dry run must judge against the limits an admin actually saved, and show them."""
+        self.unlock()
+        self._write_settings(1.0, 0.1)
+        self._mark_done_with_a_scale_fix(RID_DONE)  # 1.091 mm, 0.364 percent: passes the 4.94 mm shipped default
+        r = self.client.get("/voyager-tools/api/scale-backfill/rows")
+        row = r.get_json()["rows"][0]
+        self.assertEqual(row["scale_status"], "MANUAL_NEEDED", "1.091 mm fails a 1.0 mm limit")
+        self.assertEqual((row["limit_mm"], row["limit_pct"]), (1.0, 0.1))
+
+    def test_dry_run_reads_pass_under_the_admin_set_limits(self):
+        self.unlock()
+        self._write_settings(7.5, 1.0)
+        self._mark_done_with_a_scale_fix(RID_DONE)
+        r = self.client.get("/voyager-tools/api/scale-backfill/rows")
+        row = r.get_json()["rows"][0]
+        self.assertEqual(row["scale_status"], "PASS")
+        self.assertEqual((row["limit_mm"], row["limit_pct"]), (7.5, 1.0))
+
     def test_dry_run_lists_the_row_and_writes_nothing(self):
         self.unlock()
         self._mark_done_with_a_scale_fix(RID_DONE)

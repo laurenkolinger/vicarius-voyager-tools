@@ -837,9 +837,10 @@
     function scalefixRowHtml(r) {
       var bars = r.scale_bars + " bar" + (r.scale_bars === 1 ? "" : "s");
       var pct = r.scale_error_pct !== "" && r.scale_error_pct !== null ? " (" + r.scale_error_pct + "%)" : "";
+      var limit = " against " + r.limit_mm + " mm / " + r.limit_pct + "%";
       return '<li class="row"><span class="row-name">' + idChip(r.readable_id) + "</span>" +
         '<span class="row-meta">scale_status ' + esc(r.old_scale_status) + " to " + esc(r.scale_status) + ", " +
-        esc(bars) + ", " + esc(String(r.scale_error_mm)) + " mm" + esc(pct) + "</span></li>";
+        esc(bars) + ", " + esc(String(r.scale_error_mm)) + " mm" + esc(pct) + esc(limit) + "</span></li>";
     }
 
     function renderScalefix(data) {
