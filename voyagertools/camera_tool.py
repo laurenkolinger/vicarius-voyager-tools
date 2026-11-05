@@ -18,7 +18,10 @@ from collections.abc import Iterable, Mapping
 SEASON_KEY_PATTERN = re.compile(r"^(\d{4})(_pbl|ann)$")
 SPRING_TOKEN = "_pbl"
 ANNUAL_TOKEN = "ann"
-SEASON_WORDS = {SPRING_TOKEN: "spring", ANNUAL_TOKEN: "annual"}
+# The same words the atlas matrix shows (vicarius_ui_os/static/atlas.js,
+# seasonWord): a season reads one way everywhere VICARIUS names one
+# (T20261104-170127).
+SEASON_WORDS = {SPRING_TOKEN: "Post bleaching", ANNUAL_TOKEN: "Annual"}
 # The cells an operator edits; the same set registry.SEASON_INPUT_COLUMNS names.
 SEASON_FIELDS = ("camera_model", "preprocessing", "notes")
 MAX_FIELD_CHARS = 2000
@@ -34,7 +37,7 @@ def season_key(year, token) -> str:
 
 
 def season_label(key: str) -> str:
-    """The words for a season key: "2025 spring" for 2025_pbl, "2024 annual" for 2024ann.
+    """The words for a season key: "2025 Post bleaching" for 2025_pbl, "2024 Annual" for 2024ann.
 
     Raises:
         ValueError: when the key is outside the grammar (names the expected form).

@@ -103,6 +103,20 @@
           <button type="button" class="btn" data-vt="order-unlock-btn" title="Unlock the processing order so it can be changed again. VICARIUS clears the lock stamp from every line and writes one event.">Unlock</button>
         </div>
         <p class="result" data-vt="order-result" role="status"></p>
+
+        <div class="pane-head vt-subhead">
+          <h3 id="vt-scalefix-h">Bring manual edit scales into the registry</h3>
+          <button type="button" class="tip" aria-label="About the scale backfill" title="A manual edit Confirm now writes scale_status itself; a row edited before that change still shows whatever step 1 wrote. This finds every one of those rows whose edit bench facts already measured a fix."><span>i</span></button>
+        </div>
+        <div class="actions vt-actions-top">
+          <button type="button" class="btn" data-vt="scalefix-dry" title="List every row at manual edit done whose edit bench facts already measured a scale fix the registry's scale_status does not read yet. VICARIUS writes nothing until Apply is pressed.">Find rows to fix</button>
+        </div>
+        <ul class="rows" data-vt="scalefix-body"></ul>
+        <p class="count vt-line" data-vt="scalefix-malformed" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" data-vt="scalefix-apply" disabled title="Write scale_status, scale_bars, scale_error_mm, scale_error_ppm, scale_error_pct, scale_length_m and scale_type manual for every row found. VICARIUS signs the write with your initials and adds one line to the processing log.">Apply</button>
+        </div>
+        <p class="result" data-vt="scalefix-result" role="status"></p>
       </section>
 
       {# 2. Clean workbench #}
