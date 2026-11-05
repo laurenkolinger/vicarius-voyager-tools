@@ -60,10 +60,14 @@ PULLBACK_URL = "http://127.0.0.1:5093/api/pullback"
 # The registry cells step 1 writes (registry_success and the stage calls),
 # every one reset to blank by a rewind before step 1. console_log and
 # snapshot_dir name step 1 artifacts, so they go too; the snapshot folder
-# under the registry root stays on disk as the audit copy.
+# under the registry root stays on disk as the audit copy. scale_error_pct,
+# scale_type and scale_length_m joined the scale cells on 2026-11-05
+# (T20261104-170127): a manual edit Confirm may have rewritten them since
+# step 1, and a rewind before step 1 takes the row back before either wrote.
 STEP1_REGISTRY_CELLS = (
     "psx_file", "step1_status", "step1_started", "step1_finished", "step1_seconds", "manual_edit_status",
-    "manual_edit_done", "scale_status", "scale_error_mm", "scale_error_ppm", "scale_bars", "tie_points",
+    "manual_edit_done", "scale_status", "scale_error_mm", "scale_error_ppm", "scale_error_pct", "scale_bars",
+    "scale_type", "scale_length_m", "tie_points",
     "faces_full", "faces_delivery", "texture_pages", "dem_mm_per_pix", "processing_size_gb", "sizes_verified",
     "snapshot_dir", "params_summary", "console_log", "step", "stage", "stage_started",
 )

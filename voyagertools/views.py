@@ -100,6 +100,7 @@ VICARIUS_ROOT = Path(os.environ.get("VICARIUS_ROOT") or "/mnt/rip/vicarius_drive
 DRIVE_ROOT = VICARIUS_ROOT.parent
 REGISTRY_LIB_DIR = VICARIUS_ROOT / "_METADATA" / "3d"
 MANUAL_EDIT_CLONE = VICARIUS_ROOT / "modules" / "manual_edit" / "github_repo"
+REGISTRY_TOOLS_DIR = REGISTRY_LIB_DIR / "tools"
 # The manual edit module's blueprint name: only an app that mounts it runs
 # its upload runner, so only there may a stranded upload set be recovered.
 MANUAL_EDIT_BLUEPRINT = "manual_edit"
@@ -193,6 +194,17 @@ def _naming3d_module():
     if path not in sys.path:
         sys.path.insert(0, path)
     return importlib.import_module("naming3d")
+
+
+def _scale_backfill_module():
+    """The scale backfill tool (vicarius/_METADATA/3d/tools/scale_backfill.py); the same module
+    object a test reloads, importing the registry library from REGISTRY_LIB_DIR first so the
+    tool's own `import registry` resolves against the same root this process already uses."""
+    _registry_module()
+    path = str(REGISTRY_TOOLS_DIR)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    return importlib.import_module("scale_backfill")
 
 
 def _jobstore_module():
@@ -447,7 +459,9 @@ class Deps:
     manual_edit_deps() -> the manual edit module's Deps kit in this app, or
     None when it is not mounted (the one cancel reads its leg registries);
     driver_client() -> a DriverClient for the driver's API (the Voyager 1
-    runs pane; a test returns a fake).
+    runs pane; a test returns a fake); scale_backfill() -> the scale
+    backfill tool module (vicarius/_METADATA/3d/tools/scale_backfill.py),
+    the Atlas edit tab's "Bring manual edit scales into the registry".
     """
 
     def __init__(self):
@@ -455,6 +469,7 @@ class Deps:
         self.is_locked: Callable[[], bool] = _read_locks_file
         self.is_admin: Callable[[], bool] = lambda: bool(session.get("admin_unlocked"))
         self.registry: Callable = _registry_module
+        self.scale_backfill: Callable = _scale_backfill_module
         self.job_store: Callable = _job_store_default
         self.active_jobs: Callable[[], list] = _active_jobs_default
         self.params_store: Callable = ps.ParamsStore
@@ -852,6 +867,36 @@ def api_order_unlock():
     except ValueError as exc:
         raise RequestError(str(exc), HTTP_CONFLICT)
     return jsonify({"ok": True, "lock": None, **order_tool.lock_summary(lines)})
+
+
+# --- tool 1b: bring manual edit scales into the registry --------------------------------
+
+@voyager_tools_bp.route("/api/scale-backfill/rows", methods=["GET"])
+@guarded
+def api_scale_backfill_rows():
+    """Dry run: every done row whose manual edit scale fix has not reached scale_status yet."""
+    to_fix, malformed = deps.scale_backfill().classify()
+    return jsonify({"rows": to_fix, "malformed": malformed})
+
+
+@voyager_tools_bp.route("/api/scale-backfill/apply", methods=["POST"])
+@guarded
+def api_scale_backfill_apply():
+    """Apply: {initials, confirm: true} -> every row classify() still finds, fixed and signed.
+
+    Re-runs classify() rather than trusting a client-held list, the same
+    rule every other apply route here follows (api_rewind_apply,
+    api_order_save): a row fixed, rewound, or moved off done between the
+    dry run shown and this click is read fresh, never stale.
+    """
+    body = _json_body()
+    _confirmed(body)
+    initials = _initials(body)
+    tool = deps.scale_backfill()
+    to_fix, _malformed = tool.classify()
+    fixed, refused = tool.apply(to_fix, initials)
+    log_row = tool.processing_log_row(fixed, refused, initials, now=deps.now_iso)
+    return jsonify({"ok": True, "fixed": fixed, "refused": refused, "problems": _append_log(log_row)})
 
 
 # --- tool 2: clean workbench --------------------------------------------------------------

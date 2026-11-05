@@ -48,8 +48,8 @@ class Pure(unittest.TestCase):
         self.assertEqual(ct.season_key(2024, "ann"), "2024ann")
         self.assertEqual(ct.season_key("24", "ann"), "")
         self.assertEqual(ct.season_key("2024", "fall"), "")
-        self.assertEqual(ct.season_label("2025_pbl"), "2025 spring")
-        self.assertEqual(ct.season_label("2024ann"), "2024 annual")
+        self.assertEqual(ct.season_label("2025_pbl"), "2025 Post bleaching")
+        self.assertEqual(ct.season_label("2024ann"), "2024 Annual")
         with self.assertRaises(ValueError):
             ct.season_label("2024-ann")
 
@@ -63,7 +63,7 @@ class Pure(unittest.TestCase):
         by_key = {t["season_key"]: t for t in table}
         self.assertEqual(by_key["2025_pbl"]["row_count"], 2)
         self.assertEqual(by_key["2025_pbl"]["camera_model"], "GoPro 12")
-        self.assertEqual(by_key["2025_pbl"]["label"], "2025 spring")
+        self.assertEqual(by_key["2025_pbl"]["label"], "2025 Post bleaching")
         self.assertEqual(by_key["2024ann"]["camera_model"], "")
         self.assertEqual(by_key["2024ann"]["row_count"], 1)
         self.assertEqual(by_key["2023ann"]["row_count"], 0)

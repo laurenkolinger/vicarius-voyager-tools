@@ -185,8 +185,10 @@
     return t.slice(0, 10) + " " + t.slice(11, 16) + " AST";
   }
 
+  // The same words the atlas matrix shows (atlas.js, seasonWord), so a
+  // season reads one way everywhere VICARIUS names one (T20261104-170127).
   function seasonWords(year, token) {
-    return esc(year) + " " + (token === "_pbl" ? "spring" : "annual");
+    return esc(year) + " " + (token === "_pbl" ? "Post bleaching" : "Annual");
   }
 
   function setResult(el, text, kind) {
@@ -820,6 +822,75 @@
         if (!res.ok) { fail(orderResult, res); return; }
         setResult(orderResult, "Order unlocked; it can be changed again.");
         loadOrder();
+      });
+    });
+
+    /* ==================================================================== */
+    /* 1b. bring manual edit scales into the registry                       */
+    /* ==================================================================== */
+    var scalefixBody = q(root, "scalefix-body");
+    var scalefixMalformed = q(root, "scalefix-malformed");
+    var scalefixApply = q(root, "scalefix-apply");
+    var scalefixResult = q(root, "scalefix-result");
+    var scalefixRows = [];
+
+    function scalefixRowHtml(r) {
+      var bars = r.scale_bars + " bar" + (r.scale_bars === 1 ? "" : "s");
+      var pct = r.scale_error_pct !== "" && r.scale_error_pct !== null ? " (" + r.scale_error_pct + "%)" : "";
+      var limit = " against " + r.limit_mm + " mm / " + r.limit_pct + "%";
+      return '<li class="row"><span class="row-name">' + idChip(r.readable_id) + "</span>" +
+        '<span class="row-meta">scale_status ' + esc(r.old_scale_status) + " to " + esc(r.scale_status) + ", " +
+        esc(bars) + ", " + esc(String(r.scale_error_mm)) + " mm" + esc(pct) + esc(limit) + "</span></li>";
+    }
+
+    function renderScalefix(data) {
+      scalefixRows = data.rows || [];
+      scalefixBody.innerHTML = scalefixRows.length ? scalefixRows.map(scalefixRowHtml).join("")
+        : emptyRow("No row is waiting on this fix.");
+      var malformed = data.malformed || [];
+      scalefixMalformed.hidden = !malformed.length;
+      if (malformed.length) {
+        scalefixMalformed.textContent = malformed.length + " row" + (malformed.length === 1 ? "" : "s") +
+          " left as they are: " + malformed.map(function (m) { return m.readable_id + " (" + m.reason + ")"; }).join("; ") + ".";
+      }
+      scalefixApply.disabled = !scalefixRows.length;
+    }
+
+    q(root, "scalefix-dry").addEventListener("click", function () {
+      var btn = q(root, "scalefix-dry");
+      busy(btn, true);
+      api("/api/scale-backfill/rows").then(function (res) {
+        busy(btn, false);
+        if (!res.ok) { fail(scalefixResult, res); return; }
+        renderScalefix(res.data);
+        var n = scalefixRows.length;
+        setResult(scalefixResult, n + " row" + (n === 1 ? "" : "s") + " found.");
+      });
+    });
+
+    q(root, "scalefix-apply").addEventListener("click", function () {
+      var who = initials(scalefixResult);
+      if (!who || !scalefixRows.length) return;
+      var n = scalefixRows.length;
+      confirmDialog({
+        title: "Bring manual edit scales into the registry",
+        lines: ["Write the scale cells of " + n + " row" + (n === 1 ? "" : "s") + " shown.",
+                "VICARIUS signs every write scale_backfill:" + who + " and adds one line to the processing log."],
+        okLabel: "Apply", primary: true
+      }).then(function (ok) {
+        if (!ok) return;
+        var btn = q(root, "scalefix-apply");
+        busy(btn, true);
+        api("/api/scale-backfill/apply", { method: "POST", body: { initials: who, confirm: true } }).then(function (res) {
+          busy(btn, false);
+          if (!res.ok) { fail(scalefixResult, res); return; }
+          var fixed = res.data.fixed || [], refused = res.data.refused || [];
+          var text = fixed.length + " row" + (fixed.length === 1 ? "" : "s") + " fixed.";
+          if (refused.length) text += " " + refused.join(" ");
+          if (res.data.problems && res.data.problems.length) text += " " + res.data.problems.join(" ");
+          setResult(scalefixResult, esc(text), refused.length ? "warn" : "");
+          api("/api/scale-backfill/rows").then(function (res2) { if (res2.ok) renderScalefix(res2.data); });
+        });
       });
     });
 
