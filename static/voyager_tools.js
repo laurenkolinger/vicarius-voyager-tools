@@ -901,6 +901,7 @@
     var wbV2Body = q(root, "wb-v2-body");
     var wbResult = q(root, "wb-result");
     var DELETE_TIP = "Delete this local copy after the confirmation. VICARIUS checks it again, removes the folder from inside its root only, and writes one processing_log row.";
+    var REMOVE_WORKING_COPY_TIP = "Remove this working copy after the confirmation. VICARIUS asks the driver to remove it, the same check POST /api/phase2/clean_turn runs on its own page, and writes one processing_log row; the results folder is never touched.";
 
     function loadWorkbench() {
       var btn = q(root, "wb-scan");
@@ -914,22 +915,26 @@
       });
     }
 
-    // folderRow: one copy with its check, its state and, when it may go, Delete;
-    // base, when given, is the root the shown name is made relative to.
+    // folderRow: one copy with its check, its state and, when it may go, a remove button (Delete
+    // for a Workbench folder, Remove working copy for a Voyager 2 working copy -- an output
+    // folder is never deletable and so never carries one); base, when given, is the root the
+    // shown name is made relative to.
     function folderRow(f, base) {
       var expander = "";
       if (f.mismatches && f.mismatches.length) {
         expander = ' <details class="src"><summary>' + f.mismatches.length + " difference" + (f.mismatches.length === 1 ? "" : "s") + "</summary><ul>" +
           f.mismatches.slice(0, 20).map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul></details>";
       }
+      var isWorkingCopy = f.kind === "working copy";
       var meta = (f.kind ? '<span class="count">' + esc(f.kind) + "</span> " : "") +
         (f.files ? '<span class="count">' + f.files + " files, " + gb(f.bytes) + "</span> " : "") +
+        (!f.files && f.bytes ? '<span class="count">' + gb(f.bytes) + "</span> " : "") +
         (f.readable_ids.length ? f.readable_ids.map(idChip).join(" ") : '<span class="count">no registry row</span>') +
         ' <span class="count">Shelf: ' + (f.shelf_path ? esc(f.shelf_path) : "none recorded") + "</span>";
       return '<li class="row">' +
         '<span class="row-name">' + esc(base && f.path.indexOf(base + "/") === 0 ? f.path.slice(base.length + 1) : f.path) + "</span>" +
         (f.deletable
-          ? '<span class="row-act"><button type="button" class="btn btn-mini btn-danger" data-vt-delete="' + esc(f.path) + '" data-shelf="' + esc(f.shelf_path || "") + '" data-kind="' + esc(f.kind || "") + '" title="' + esc(DELETE_TIP) + '">Delete</button></span>'
+          ? '<span class="row-act"><button type="button" class="btn btn-mini btn-danger" data-vt-delete="' + esc(f.path) + '" data-shelf="' + esc(f.shelf_path || "") + '" data-kind="' + esc(f.kind || "") + '" data-bytes="' + esc(f.bytes || 0) + '" title="' + esc(isWorkingCopy ? REMOVE_WORKING_COPY_TIP : DELETE_TIP) + '">' + (isWorkingCopy ? "Remove working copy" : "Delete") + '</button></span>'
           : "<span class=\"row-act\"></span>") +
         '<span class="row-state"><span class="chip ' + roleClass(f.status) + '" aria-hidden="true"></span> ' + esc(f.status) + (f.detail ? ": " + esc(f.detail) : "") + expander + "</span>" +
         '<span class="row-meta">' + meta + "</span>" +
@@ -960,20 +965,21 @@
       if (!who) return;
       var path = btn.getAttribute("data-vt-delete");
       var shelf = btn.getAttribute("data-shelf") || "";
+      var size = gb(Number(btn.getAttribute("data-bytes")) || 0);
       var working = btn.getAttribute("data-kind") === "working copy";
       confirmDialog({
-        title: "Delete this local copy",
-        lines: ["Delete " + path + ".",
-                working ? "Voyager 2 deposited and verified this transect's products on the Shelf" + (shelf ? " at " + shelf : "") + "; VICARIUS checks again before deleting and writes one processing_log row."
+        title: working ? "Remove this working copy" : "Delete this local copy",
+        lines: [(working ? "Remove " : "Delete ") + path + " (" + size + ").",
+                working ? "Voyager 2 deposited and verified this transect's products on the Shelf" + (shelf ? " at " + shelf : "") + "; VICARIUS asks the driver to remove it and writes one processing_log row."
                         : "The Shelf copy at " + shelf + " matched it file for file by name and size; VICARIUS checks again before deleting and writes one processing_log row."],
-        okLabel: "Delete the local copy"
+        okLabel: working ? "Remove it" : "Delete the local copy"
       }).then(function (ok) {
         if (!ok) return;
         busy(btn, true);
         api("/api/workbench/delete", { method: "POST", body: { path: path, initials: who, confirm: true } }).then(function (res) {
           busy(btn, false);
           if (!res.ok) { fail(wbResult, res); return; }
-          setResult(wbResult, "Deleted " + esc(res.data.deleted) + " (" + gb(res.data.bytes) + ")." + (res.data.problems.length ? " " + esc(res.data.problems.join(" ")) : ""), res.data.problems.length ? "warn" : "");
+          setResult(wbResult, (working ? "Removed " : "Deleted ") + esc(res.data.deleted) + " (" + gb(res.data.bytes) + ")." + (res.data.problems.length ? " " + esc(res.data.problems.join(" ")) : ""), res.data.problems.length ? "warn" : "");
           loadWorkbench();
         });
       });

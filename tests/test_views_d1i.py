@@ -24,6 +24,7 @@ sys.path.insert(0, str(HERE))
 
 from status_seed import seed_status  # noqa: E402
 from test_views import FOLDER, HOST, RID_DONE, RID_WAIT_A, SHELF_PARENT, ToolsCase, _walk  # noqa: E402
+from voyagertools import driver_client as dc  # noqa: E402
 from voyagertools import rewind_voyager2 as rv2  # noqa: E402
 from voyagertools import views  # noqa: E402
 
@@ -125,20 +126,50 @@ class Voyager2Stage(Layout):
                                        "output_location_verified": "2026-10-02 14:30 AST"}, "seed")
         self.remote[OUT_PATH] = _walk(str(self.out))
 
-    def test_the_scan_lists_the_stage_and_deletes_after_the_verified_deposit(self):
+    def test_the_scan_lists_the_working_copy_an_output_folder_is_never_deletable(self):
         body = self.client.get("/voyager-tools/api/workbench").get_json()
         stage = {f["path"]: f for f in body["voyager2_stage"]["folders"]}
         self.assertEqual(body["voyager2_stage"]["root"], str(self.v2root))
         self.assertTrue(stage[str(self.proc)]["deletable"])
-        self.assertTrue(stage[str(self.out)]["deletable"])
+        self.assertIn("bytes", stage[str(self.proc)])
+        self.assertFalse(stage[str(self.out)]["deletable"], "an output folder is never offered for removal")
         self.assertNotIn(str(self.proc), [f["path"] for f in body["folders"]])
-        for path in (self.out, self.proc):
-            r = self.client.post("/voyager-tools/api/workbench/delete",
-                                 json={"path": str(path), "initials": "LO", "confirm": True})
-            self.assertEqual(r.status_code, 200, r.get_json())
-            self.assertFalse(path.exists())
-        self.assertEqual(len(self.log_rows), 2)
+
+    def test_remove_working_copy_calls_the_drivers_clean_turn_never_deletes_it_itself(self):
+        self.driver_answers["clean_turn"] = {"status": "cleaned", "cleaned": [str(self.proc)], "kept": str(self.out)}
+        r = self.client.post("/voyager-tools/api/workbench/delete",
+                             json={"path": str(self.proc), "initials": "LO", "confirm": True})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.driver_calls, [("clean_turn", "batch_v2_20261002-120000", 1, "LO", "voyager2")])
+        self.assertTrue(self.proc.is_dir(), "this process never deletes a batch-owned working copy itself")
+        self.assertEqual(len(self.log_rows), 1)
         self.assertIn("Voyager 2 stage", self.log_rows[0]["purpose"])
+
+    def test_an_output_folder_is_refused_even_though_it_matches_the_shelf(self):
+        r = self.client.post("/voyager-tools/api/workbench/delete",
+                             json={"path": str(self.out), "initials": "LO", "confirm": True})
+        self.assertEqual(r.status_code, 409)
+        self.assertTrue(self.out.is_dir())
+        self.assertEqual(self.driver_calls, [])
+
+    def test_a_driver_refusal_is_relayed_and_nothing_local_changes(self):
+        self.driver_errors["clean_turn"] = dc.DriverError(
+            "Turn 1's build (process 123) is still running; wait for it to end before cleaning it.", 409)
+        r = self.client.post("/voyager-tools/api/workbench/delete",
+                             json={"path": str(self.proc), "initials": "LO", "confirm": True})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("still running", r.get_json()["error"])
+        self.assertTrue(self.proc.is_dir())
+        self.assertEqual(self.log_rows, [])
+
+    def test_a_loose_working_copy_no_batch_owns_still_deletes_locally(self):
+        loose = self.v2root / FOLDER
+        (loose / "frames").mkdir(parents=True)
+        r = self.client.post("/voyager-tools/api/workbench/delete",
+                             json={"path": str(loose), "initials": "LO", "confirm": True})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertFalse(loose.exists())
+        self.assertEqual(self.driver_calls, [], "a loose copy is never sent to the driver")
 
     def test_a_reserved_transect_keeps_its_stage_copies(self):
         self.registry.set_facts(RID_DONE, "voyager2", {"reserved_by": "batch_v2_20261003-090000/turn001"}, "voyager2:LO")

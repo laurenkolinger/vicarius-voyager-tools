@@ -3,17 +3,21 @@
 Module: voyagertools/clean_voyager2_stage.py
 Purpose: The Voyager 2 stage part of the clean workbench tool (program D
          Amendment 1, A1.12 item 21): find the copies a Voyager 2 turn left
-         on the Voyager 2 stage, decide which may go, and delete one,
-         anchored inside the stage, with one processing_log row per deletion.
-         A working copy ({SITE}_{T#}_3D, the pulled processing folder that
-         Voyager 2 opened and saved) never matches the Shelf, so it may go
-         once the turn's deposit verified: every row it served reads step 2
-         complete, the Shelf output location with its verified stamp and the
-         Shelf processing location, and no turn reserves the transect. An
-         output folder ({SITE}_{T#}_3doutput) may go only when it matches
-         its Shelf copy file for file by name and size. A test run's copy
-         (under test_<YYYYMMDD-HHMMSS>/) is listed and never offered, because
-         the test run's own clean step removes it.
+         on the Voyager 2 stage and decide which one may go. A working copy
+         ({SITE}_{T#}_3D, the pulled processing folder that Voyager 2 opened
+         and saved) never matches the Shelf, so it may go once the turn's
+         deposit verified: every row it served reads step 2 complete, the
+         Shelf output location with its verified stamp and the Shelf
+         processing location, and no turn reserves the transect. Its own
+         removal (views.py's Remove working copy) goes through the driver's
+         POST /api/phase2/clean_turn, never a local rmtree, for any copy
+         turn_of can place inside a batch's own run folder; delete_folder
+         here stays only for a loose copy no batch owns. An output folder
+         ({SITE}_{T#}_3doutput) is listed for comparison only and never
+         removed from this tab, whatever it matches on the Shelf: it is the
+         delivered product. A test run's copy (under test_<YYYYMMDD-HHMMSS>/)
+         is listed and never offered, because the test run's own clean step
+         removes it.
 Inputs:  the Voyager 2 stage root (nas.yaml defaults.voyager2_stage_root, read
          by the caller), registry rows, a facts reader (registry.fact_sections),
          a local and a remote snapshot function (the clean_workbench shapes), a
@@ -33,6 +37,9 @@ from . import clean_workbench as cw
 OUTPUT_FOLDER_NAME = re.compile(r"^[A-Za-z0-9]+_T[0-9]+_3doutput\Z")
 TEST_FOLDER_NAME = re.compile(r"^test_\d{8}-\d{6}\Z")
 PROCESSING_SUFFIX = "_3D"
+# <stage>/batch_v2_<stamp>/turn<NNN>/<name>: the shape driver/phase2.py itself gives a turn's own
+# X folder, so a working copy at exactly this depth is owned by that batch's own run record.
+_TURN_PATH_RE = re.compile(r"^batch_v2_(?P<stamp>\d{8}-\d{6}(?:-[2-9])?)/turn(?P<turn>\d{3})\Z")
 # <stage>/<batch_v2_stamp>/turnNNN/<folder> is three levels down; a test copy
 # sits at <stage>/test_<stamp>/<folder>.
 MAX_WALK_DEPTH = 3
@@ -174,7 +181,12 @@ def _blank_plan(item: Mapping, rows) -> dict:
 
 
 def _plan_working_copy(plan: dict, rows) -> dict:
-    """Finish the plan of a working copy: disposable once every row it served deposited and verified."""
+    """Finish the plan of a working copy: disposable once every row it served deposited and verified.
+
+    plan["bytes"] is filled here (cw.folder_bytes, 0 on a read failure) so the confirm dialog can
+    show the real size of what Remove working copy is about to ask the driver to remove.
+    """
+    plan["bytes"] = cw.folder_bytes(plan["path"])
     served = [r for r in rows if _text(r, "step2_status")]
     plan["readable_ids"] = [_text(r, "readable_id") for r in served] or plan["readable_ids"]
     gaps = [deposit_gap(r) for r in served]
@@ -189,7 +201,12 @@ def _plan_working_copy(plan: dict, rows) -> dict:
 
 
 def _plan_output(plan: dict, rows, local_snapshot_fn: Callable, remote_snapshot_fn: Callable) -> dict:
-    """Finish the plan of an output folder: deletable only when it matches its Shelf copy."""
+    """Finish the plan of an output folder: shown for comparison only, never offered for removal.
+
+    The results folder is the delivered product (orthomosaics, models, elevation maps,
+    previews): ATLAS, VIGIL and a later Voyager 2 re-run of the same transect all expect to
+    find it, whatever it matches on the Shelf. plan["deletable"] stays the blank plan's False.
+    """
     shelf_path = shelf_output_for([r for r in rows if _text(r, "output_location")])
     plan["shelf_path"] = shelf_path
     if shelf_path is None:
@@ -202,11 +219,27 @@ def _plan_output(plan: dict, rows, local_snapshot_fn: Callable, remote_snapshot_
         plan.update(status=cw.STATUS_ERROR, detail=f"Could not compare the two copies: {exc}")
         return plan
     plan.update(mismatches=result["mismatches"], files=result["files"], bytes=result["bytes"],
-                status=cw.STATUS_IDENTICAL if result["identical"] else cw.STATUS_DIFFERS,
-                deletable=result["identical"])
-    plan["detail"] = ("The Shelf copy matches file for file; the stage copy can go." if result["identical"]
-                      else f"{len(result['mismatches'])} difference(s); keep the stage copy.")
+                status=cw.STATUS_IDENTICAL if result["identical"] else cw.STATUS_DIFFERS)
+    plan["detail"] = ("The Shelf copy matches file for file; this is the delivered output and stays on the stage."
+                      if result["identical"] else f"{len(result['mismatches'])} difference(s) from the Shelf copy.")
     return plan
+
+
+def turn_of(path: str, stage_root: str) -> tuple[str, int] | None:
+    """(batch_id, turn_id) when `path` is a working copy at exactly
+    <stage>/batch_v2_<stamp>/turn<NNN>/<name>, else None (a loose copy, or inside a test run's
+    own folder): the shape driver/phase2.py itself gives a turn's own X folder, so only a path at
+    exactly this depth is owned by that batch's own run record.
+    """
+    root = _require_stage(stage_root)
+    parent = os.path.dirname(os.path.normpath(path))
+    rel = os.path.relpath(parent, root)
+    if rel.startswith(".."):
+        return None
+    match = _TURN_PATH_RE.match(rel.replace(os.sep, "/"))
+    if not match:
+        return None
+    return f"batch_v2_{match['stamp']}", int(match["turn"])
 
 
 def _live_paths(item: Mapping) -> list[str]:
@@ -338,5 +371,5 @@ __all__ = [
     "OUTPUT_FOLDER_NAME", "TEST_FOLDER_NAME", "MAX_WALK_DEPTH", "KIND_WORKING_COPY", "KIND_OUTPUT",
     "STATUS_TEST_COPY", "STATUS_RESERVED", "STATUS_NOT_DEPOSITED", "STATUS_DEPOSITED", "find_stage_folders",
     "rows_for_output", "shelf_output_for", "deposit_gap", "plan_item", "plan", "anchored", "delete_folder",
-    "processing_log_row",
+    "processing_log_row", "turn_of",
 ]

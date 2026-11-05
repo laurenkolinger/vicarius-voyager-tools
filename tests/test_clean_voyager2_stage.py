@@ -133,14 +133,15 @@ class Walk(Stage):
 
 
 class Plans(Stage):
-    def test_after_a_verified_deposit_both_copies_are_offered(self):
+    def test_after_a_verified_deposit_the_working_copy_is_offered_the_output_folder_never_is(self):
         items = self.by_path(self.plan())
         self.assertEqual(items[self.proc]["status"], v2s.STATUS_DEPOSITED)
         self.assertTrue(items[self.proc]["deletable"])
+        self.assertGreater(items[self.proc]["bytes"], 0, "the working copy's size is reported too")
         # The new timepoint that never ran Voyager 2 does not hold the copy back.
         self.assertEqual(items[self.proc]["readable_ids"], list(IDS))
         self.assertEqual(items[self.out]["status"], cw.STATUS_IDENTICAL)
-        self.assertTrue(items[self.out]["deletable"])
+        self.assertFalse(items[self.out]["deletable"], "an output folder is never offered for removal here")
         self.assertEqual(items[self.out]["shelf_path"], f"{SHELF_PARENT}/{OUT}")
 
     def test_a_test_copy_is_never_offered(self):
@@ -209,6 +210,34 @@ class Plans(Stage):
         item = self.by_path(self.plan())[self.out]
         self.assertEqual(item["status"], cw.STATUS_ERROR)
         self.assertIn("no such folder", item["detail"])
+
+
+class TurnOf(Stage):
+    """turn_of: (batch_id, turn_id) for a working copy exactly at
+    <stage>/batch_v2_<stamp>/turn<NNN>/<name>, else None."""
+
+    def test_a_working_copy_inside_its_own_turn_folder(self):
+        self.assertEqual(v2s.turn_of(self.proc, self.stage), ("batch_v2_20261002-120000", 1))
+
+    def test_an_output_folder_inside_its_own_turn_folder_too(self):
+        self.assertEqual(v2s.turn_of(self.out, self.stage), ("batch_v2_20261002-120000", 1))
+
+    def test_a_loose_copy_directly_under_the_stage_is_none(self):
+        loose = os.path.join(self.stage, PROC)
+        self.assertIsNone(v2s.turn_of(loose, self.stage))
+
+    def test_a_copy_inside_a_test_runs_own_folder_is_none(self):
+        self.assertIsNone(v2s.turn_of(self.test_copy, self.stage))
+
+    def test_a_turn_number_with_the_wrong_width_or_a_suffixed_batch_id_still_matches(self):
+        deep = os.path.join(self.stage, "batch_v2_20261002-120000-2", "turn099", PROC)
+        self.assertEqual(v2s.turn_of(deep, self.stage), ("batch_v2_20261002-120000-2", 99))
+
+    def test_one_level_too_deep_or_too_shallow_is_none(self):
+        too_deep = os.path.join(self.stage, "batch_v2_20261002-120000", "turn001", "extra", PROC)
+        too_shallow = os.path.join(self.stage, "batch_v2_20261002-120000", PROC)
+        self.assertIsNone(v2s.turn_of(too_deep, self.stage))
+        self.assertIsNone(v2s.turn_of(too_shallow, self.stage))
 
 
 class Delete(Stage):
