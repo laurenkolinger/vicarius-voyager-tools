@@ -590,7 +590,7 @@ class ManualEditPane(PanesCase):
         steps = r"""
         showPane('settings');
         check(results, 'relocked', await waitFor(function () { return q('.vt-stages').hidden === true; }));
-        check(results, 'admin_line', vt('admin-line').textContent.indexOf('Admin mode is off. Unlock admin to use the Atlas control panel.') === 0, vt('admin-line').textContent);
+        check(results, 'admin_line', vt('admin-line').textContent.indexOf('Admin mode is off.') === 0, vt('admin-line').textContent);
         """
         self.run_steps("me_relock", steps, routes)
 

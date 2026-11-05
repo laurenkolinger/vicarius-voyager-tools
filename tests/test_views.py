@@ -301,7 +301,7 @@ class Gates(ToolsCase):
         payload = r.get_json()
         self.assertTrue(payload["need_unlock"])
         self.assertTrue(payload["admin_required"])
-        self.assertIn("Admin mode is off. Unlock admin to use the Atlas control panel.", payload["html"])
+        self.assertIn("Admin mode is off.", payload["html"])
         self.assertEqual(views.fragment_status(payload), 401)
 
     def test_static_files_served(self):

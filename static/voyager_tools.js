@@ -80,7 +80,7 @@
   var TARGET_WORDS = { before_step1: "before step 1", before_step0: "before step 0" };
   var GB = 1e9;
   var REQUEST_TIMEOUT_MS = 30000;
-  var LINE_ADMIN_OFF = "Admin mode is off. Unlock admin to use the Atlas control panel.";
+  var LINE_ADMIN_OFF = "Admin mode is off.";
   var LINE_INITIALS = "Type your initials, two to four letters, at the top of the panel.";
   var LINE_LOCKED = "The Atlas control panel is locked.";
   var LINE_PANE_MISSING = "The script of this pane did not load; reload the window.";
