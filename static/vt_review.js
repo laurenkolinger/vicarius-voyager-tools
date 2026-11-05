@@ -201,7 +201,7 @@
     restartConfirm: "Move the edited copy aside and pull a fresh copy from the Shelf now.",
     resumeConfirm: "Resume the stopped start over now, from the stage it reached.",
     reload: "Read the review record again, keeping the typed report and instructions.",
-    unlock: "Unlock admin mode with the admin PIN. VICARIUS then reads the review record again, keeping the typed text.",
+    unlock: "VICARIUS reads the review record again, keeping the typed text.",
     queueOpen: "Open this transect's checks, notes and decision. " +
       "VICARIUS keeps the list in place and refreshes it after a decision.",
   };
