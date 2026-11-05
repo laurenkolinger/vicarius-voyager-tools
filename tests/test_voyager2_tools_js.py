@@ -53,7 +53,11 @@ WORKBENCH = {
          "mismatches": [], "files": 0, "bytes": 0, "deletable": True, "detail": "can go"},
         {"path": "/mnt/rip/driver_staging/voyager2_stage/test_20260927-080000/MRS_T1_3D", "name": "MRS_T1_3D",
          "kind": "working copy", "readable_ids": [], "shelf_path": None, "status": "test run copy",
-         "mismatches": [], "files": 0, "bytes": 0, "deletable": False, "detail": "its own clean step removes it"}]}}
+         "mismatches": [], "files": 0, "bytes": 0, "deletable": False, "detail": "its own clean step removes it"}]},
+    "voyager2_orphans": {"root": "/mnt/rip/driver_staging/voyager2_stage", "problems": [], "entries": [
+        {"path": "/mnt/rip/driver_staging/voyager2_stage/test_20260927-023737", "name": "test_20260927-023737",
+         "kind": "test run", "is_dir": True, "bytes": 2_300_000_000_000,
+         "detail": "A Voyager 2 test run's own folder; its Shelf copy is gone."}]}}
 
 
 class Voyager2Panes(PanesCase):
@@ -66,6 +70,8 @@ class Voyager2Panes(PanesCase):
         routes["POST /voyager-tools/api/spot-redo"] = [{"body": {"ok": True, "manifest": dict(REDO_PLAN, redo_requested="requested x by LO")}}]
         routes["GET /voyager-tools/api/workbench"] = [{"body": WORKBENCH}]
         routes["POST /voyager-tools/api/workbench/delete"] = [{"body": {"ok": True, "deleted": "/x", "bytes": 0, "problems": []}}]
+        routes["POST /voyager-tools/api/workbench/remove_orphan"] = [
+            {"body": {"ok": True, "deleted": "/x", "bytes": 0, "is_dir": True, "problems": []}}]
         return routes
 
     def test_rewind_before_voyager2_sends_the_vigil_confirmation(self):
@@ -142,6 +148,27 @@ class Voyager2Panes(PanesCase):
         check(results, 'delete_body', /voyager2_stage\/batch_v2_1\/turn001\/MRS_T1_3D$/.test(body.path) && body.confirm === true, JSON.stringify(body));
         """
         self.run_steps("workbench_v2", steps, routes=self.routes())
+
+    def test_workbench_orphans_lists_and_removes(self):
+        steps = r"""
+        showPane('workbench');
+        vt('wb-scan').click();
+        check(results, 'orphan_root', await waitFor(function () { return vt('wb-orphan-root').textContent === 'Voyager 2 stage: /mnt/rip/driver_staging/voyager2_stage'; }));
+        var rows = vt('wb-orphan-body').querySelectorAll('li');
+        check(results, 'one_orphan', rows.length === 1, String(rows.length));
+        check(results, 'orphan_name', rows[0].querySelector('.row-name').textContent === 'test_20260927-023737', rows[0].textContent);
+        check(results, 'orphan_detail', /Shelf copy is gone/.test(rows[0].querySelector('.row-state').textContent), rows[0].textContent);
+        var btn = vt('wb-orphan-body').querySelector('[data-vt-remove-orphan]');
+        check(results, 'remove_button', !!btn, 'no remove button found');
+        btn.click();
+        await waitFor(function () { return !!dialog(); });
+        check(results, 'dialog', /Shelf copy is gone/.test(dialog().textContent), dialog().textContent);
+        dialog().querySelector('[data-vt-dialog="ok"]').click();
+        await waitFor(function () { return calls('POST', '/voyager-tools/api/workbench/remove_orphan').length === 1; });
+        var body = calls('POST', '/voyager-tools/api/workbench/remove_orphan')[0].body;
+        check(results, 'remove_body', /test_20260927-023737$/.test(body.path) && body.confirm === true, JSON.stringify(body));
+        """
+        self.run_steps("workbench_orphans", steps, routes=self.routes())
 
 
 if __name__ == "__main__":

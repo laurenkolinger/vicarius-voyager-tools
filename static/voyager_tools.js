@@ -828,17 +828,20 @@
     /* ==================================================================== */
     var wbBody = q(root, "wb-body");
     var wbV2Body = q(root, "wb-v2-body");
+    var wbOrphanBody = q(root, "wb-orphan-body");
     var wbResult = q(root, "wb-result");
     var DELETE_TIP = "Delete this local copy after the confirmation. VICARIUS checks it again, removes the folder from inside its root only, and writes one processing_log row.";
+    var REMOVE_ORPHAN_TIP = "Remove this item after the confirmation. VICARIUS removes only this one item, never anything inside a batch a real record still owns, and writes one processing_log row.";
 
     function loadWorkbench() {
       var btn = q(root, "wb-scan");
       busy(btn, true);
       wbBody.innerHTML = emptyRow("Scanning the Workbench and asking the Shelf for the listing of each folder...");
       wbV2Body.innerHTML = "";
+      wbOrphanBody.innerHTML = "";
       return api("/api/workbench").then(function (res) {
         busy(btn, false);
-        if (!res.ok) { fail(wbResult, res); wbBody.innerHTML = ""; wbV2Body.innerHTML = ""; return; }
+        if (!res.ok) { fail(wbResult, res); wbBody.innerHTML = ""; wbV2Body.innerHTML = ""; wbOrphanBody.innerHTML = ""; return; }
         renderWorkbench(res.data);
       });
     }
@@ -869,6 +872,20 @@
       return (list || []).map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("");
     }
 
+    // orphanRow: one top-level stage item no batch record owns, its kind, size and why it is or
+    // is not obviously safe, and a Remove button (never gated on a "deletable" check: an admin
+    // reads the detail and decides).
+    function orphanRow(e) {
+      var meta = '<span class="count">' + esc(e.kind) + "</span> " +
+        '<span class="count">' + (e.is_dir ? "folder" : "file") + ", " + gb(e.bytes) + "</span>";
+      return '<li class="row">' +
+        '<span class="row-name">' + esc(e.name) + "</span>" +
+        '<span class="row-act"><button type="button" class="btn btn-mini btn-danger" data-vt-remove-orphan="' + esc(e.path) + '" title="' + esc(REMOVE_ORPHAN_TIP) + '">Remove</button></span>' +
+        '<span class="row-state">' + esc(e.detail) + "</span>" +
+        '<span class="row-meta">' + meta + "</span>" +
+        "</li>";
+    }
+
     function renderWorkbench(data) {
       q(root, "wb-roots").textContent = data.roots.length ? "Workbench roots: " + data.roots.join(", ") : "No Workbench root configured.";
       q(root, "wb-excluded").textContent = (data.excluded || []).length
@@ -879,6 +896,12 @@
       q(root, "wb-v2-root").textContent = stage ? "Voyager 2 stage: " + stage.root : "No Voyager 2 stage is configured.";
       q(root, "wb-v2-problems").innerHTML = stage ? problemsHtml(stage.problems) : "";
       wbV2Body.innerHTML = stage ? (stage.folders.map(function (f) { return folderRow(f, stage.root); }).join("") || emptyRow("No copy on the Voyager 2 stage.")) : "";
+      var orphans = data.voyager2_orphans;
+      q(root, "wb-orphan-root").textContent = orphans ? "Voyager 2 stage: " + orphans.root : "No Voyager 2 stage is configured.";
+      q(root, "wb-orphan-problems").innerHTML = orphans ? problemsHtml(orphans.problems) : "";
+      wbOrphanBody.innerHTML = orphans
+        ? (orphans.entries.map(function (e) { return orphanRow(e); }).join("") || emptyRow("Nothing on the Voyager 2 stage is unowned."))
+        : "";
     }
 
     q(root, "wb-scan").addEventListener("click", loadWorkbench);
@@ -909,6 +932,31 @@
     }
     wbBody.addEventListener("click", onDeleteClick);
     wbV2Body.addEventListener("click", onDeleteClick);
+
+    function onRemoveOrphanClick(e) {
+      var btn = e.target.closest("[data-vt-remove-orphan]");
+      if (!btn) return;
+      var who = initials(wbResult);
+      if (!who) return;
+      var path = btn.getAttribute("data-vt-remove-orphan");
+      var row = btn.closest(".row");
+      var detail = row ? row.querySelector(".row-state").textContent : "";
+      confirmDialog({
+        title: "Remove this item",
+        lines: ["Remove " + path + ".", detail],
+        okLabel: "Remove it"
+      }).then(function (ok) {
+        if (!ok) return;
+        busy(btn, true);
+        api("/api/workbench/remove_orphan", { method: "POST", body: { path: path, initials: who, confirm: true } }).then(function (res) {
+          busy(btn, false);
+          if (!res.ok) { fail(wbResult, res); return; }
+          setResult(wbResult, "Removed " + esc(res.data.deleted) + " (" + gb(res.data.bytes) + ")." + (res.data.problems.length ? " " + esc(res.data.problems.join(" ")) : ""), res.data.problems.length ? "warn" : "");
+          loadWorkbench();
+        });
+      });
+    }
+    wbOrphanBody.addEventListener("click", onRemoveOrphanClick);
 
     /* ==================================================================== */
     /* 3. clean manual edit run                                              */
