@@ -103,7 +103,6 @@ MANUAL_EDIT_CLONE = VICARIUS_ROOT / "modules" / "manual_edit" / "github_repo"
 # its upload runner, so only there may a stranded upload set be recovered.
 MANUAL_EDIT_BLUEPRINT = "manual_edit"
 DRIVER_CLONE = VICARIUS_ROOT / "modules" / "driver" / "github_repo"
-DRIVER_RUNS_DIR = DRIVER_CLONE / "runs"
 NAS_YAML = DRIVER_CLONE / "config" / "nas.yaml"
 LOCKS_PATH = VICARIUS_ROOT / "_METADATA" / "module_locks.json"
 LOCKS_PATH_ENV = "VICARIUS_LOCKS_PATH"
@@ -330,31 +329,6 @@ def _remote_snapshot_default(path: str) -> dict:
     return remote.snapshot(ssh, path)
 
 
-def _known_voyager2_batch_ids_default() -> set:
-    """Every batch_v2_<stamp> id under the driver's runs/ that still carries a batch.json.
-
-    Read directly off disk, the same local folder driver/server.py itself
-    reads (never the driver's API): a batch_v2_* folder with no batch.json
-    inside it is exactly the orphan case this answers for, and the Clean
-    workbench tab's own orphan list must still show it when the driver is
-    down. A folder that cannot be listed answers no known ids (fail closed:
-    everything then shows as an orphan, never the reverse).
-    """
-    try:
-        names = os.listdir(DRIVER_RUNS_DIR)
-    except OSError:
-        return set()
-    return {n for n in names if (DRIVER_RUNS_DIR / n / "batch.json").is_file()}
-
-
-def _shelf_kind_default(path: str) -> str:
-    """driver.remote.path_kind over an SSH session built from nas.yaml, read only."""
-    remote = _driver_module("remote")
-    cfg = deps.nas_config()
-    ssh = remote.SSH(cfg.get("host"), cfg.get("user"), cfg.get("key"))
-    return remote.path_kind(ssh, path)
-
-
 def _stage_layout_default() -> dict:
     """The roots the Workbench walk skips and the Voyager 2 stage, read from the driver configuration now.
 
@@ -444,14 +418,11 @@ class Deps:
     active_jobs() -> [every unfinished manual edit job record];
     params_store() -> ParamsStore; nas_config() -> dict; workbench_roots()
     -> [paths]; local_snapshot(path) -> snapshot; remote_snapshot(path) ->
-    snapshot; rmtree(path); known_voyager2_batch_ids() -> {ids}, every
-    batch_v2_<stamp> under the driver's own runs/ that still carries a
-    batch.json; shelf_kind(path) -> "dir"/"file"/"absent"/..., read only,
-    for an orphaned test run's own Shelf copy; append_processing_log(row);
-    run_chunk(psx, label, out_dir) -> result document; stage_layout() ->
-    {"excluded", "voyager2_stage"}, the roots the Workbench walk skips and
-    the Voyager 2 stage; archive_shelf_output(dest) -> the renamed Shelf
-    folder or None; site_name(code) -> str;
+    snapshot; rmtree(path); append_processing_log(row); run_chunk(psx,
+    label, out_dir) -> result document; stage_layout() -> {"excluded",
+    "voyager2_stage"}, the roots the Workbench walk skips and the Voyager 2
+    stage; archive_shelf_output(dest) -> the renamed Shelf folder or None;
+    site_name(code) -> str;
     prompts_doc() -> Path; now_iso() -> str; record_setting(phase, key,
     old_version, new_version, by, reason) -> the recorded time, the
     settings history line of a parameter save (the desktop wires
@@ -478,8 +449,6 @@ class Deps:
         self.local_snapshot: Callable = _local_snapshot_default
         self.remote_snapshot: Callable = _remote_snapshot_default
         self.rmtree: Callable = shutil.rmtree
-        self.known_voyager2_batch_ids: Callable[[], set] = _known_voyager2_batch_ids_default
-        self.shelf_kind: Callable[[str], str] = _shelf_kind_default
         self.append_processing_log: Callable = lambda row: clean_workbench.append_processing_log(row, str(PROCESSING_LOG))
         self.run_chunk: Callable = rewind.run_chunk_script
         self.stage_layout: Callable[[], dict] = _stage_layout_default
@@ -890,8 +859,6 @@ def api_workbench():
     result["voyager2_stage"] = (clean_voyager2_stage.plan(stage, rows, registry.fact_sections, deps.local_snapshot,
                                                           deps.remote_snapshot, registry.run_is_live)
                                 if stage else None)
-    result["voyager2_orphans"] = (clean_voyager2_stage.orphan_entries(
-        stage, deps.known_voyager2_batch_ids(), rows, registry.fact_sections, deps.shelf_kind) if stage else None)
     return jsonify(result)
 
 
@@ -968,45 +935,6 @@ def api_workbench_delete():
                                              initials, result["bytes"], deps.now_iso)
     return jsonify({"ok": True, "deleted": result["deleted"], "bytes": result["bytes"], "log_row": row,
                     "problems": _append_log(row)})
-
-
-@voyager_tools_bp.route("/api/workbench/remove_orphan", methods=["POST"])
-@guarded
-def api_workbench_remove_orphan():
-    """Remove one top-level Voyager 2 stage item no batch record owns: {path, initials, confirm: true}.
-
-    No deletable gate (there is no turn or Shelf comparison to check an
-    orphan against): the admin names the exact path shown and confirms it,
-    anchored one level below the Voyager 2 stage and refused while a
-    process holds its lock, exactly as remove_orphan() itself refuses.
-    """
-    body = _json_body()
-    _confirmed(body)
-    initials = _initials(body)
-    path = _text(body, "path", required=True, max_chars=4096)
-    layout = deps.stage_layout()
-    stage = layout.get("voyager2_stage")
-    if not stage:
-        raise RequestError("No Voyager 2 stage is configured in the driver's nas.yaml.")
-    registry = deps.registry()
-    try:
-        result = clean_voyager2_stage.remove_orphan(path, stage, deps.known_voyager2_batch_ids(),
-                                                    registry.run_is_live, deps.rmtree)
-    except (TypeError, ValueError) as exc:
-        raise RequestError(str(exc), HTTP_CONFLICT if RUNNING_PHRASE in str(exc) else HTTP_BAD_REQUEST)
-    except OSError as exc:
-        raise RequestError(str(exc), HTTP_SERVER_ERROR)
-    removed_name = os.path.basename(result["deleted"])
-    if clean_voyager2_stage.BATCH_FOLDER_NAME.match(removed_name):
-        kind = clean_voyager2_stage.ORPHAN_BATCH
-    elif clean_voyager2_stage.TEST_FOLDER_NAME.match(removed_name):
-        kind = clean_voyager2_stage.ORPHAN_TEST_RUN
-    else:
-        kind = clean_voyager2_stage.ORPHAN_LOOSE
-    row = clean_voyager2_stage.orphan_log_row(result["deleted"], result["is_dir"], kind, initials, result["bytes"],
-                                              deps.now_iso)
-    return jsonify({"ok": True, "deleted": result["deleted"], "bytes": result["bytes"], "is_dir": result["is_dir"],
-                    "log_row": row, "problems": _append_log(row)})
 
 
 # --- tool 3: clean manual edit run ----------------------------------------------------------

@@ -185,9 +185,6 @@ class ToolsCase(unittest.TestCase):
         d.nas_config = lambda: {"defaults": {"workbench_root": str(self.workbench)}}
         d.workbench_roots = lambda: [str(self.workbench)]
         d.remote_snapshot = lambda path: dict(self.remote.get(path, {}))
-        # Never the live driver's own runs/ folder or a real ssh: a test that cares sets these itself.
-        d.known_voyager2_batch_ids = lambda: set()
-        d.shelf_kind = lambda path: "absent"
         d.append_processing_log = self.log_rows.append
         d.run_chunk = lambda psx, label, out_dir: rw.run_chunk_script(psx, label, out_dir, fake=True)
         d.site_name = lambda code: {"MRS": "Meri Shoal", "LBH": "Lang Bank Red Hind FSA"}.get(code, "")
