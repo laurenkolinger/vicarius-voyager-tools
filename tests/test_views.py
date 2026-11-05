@@ -17,6 +17,7 @@ Run from the clone root:
 from __future__ import annotations
 
 import csv
+import fcntl
 import importlib
 import importlib.util
 import json
@@ -65,7 +66,7 @@ FOLDER = "MRS_T1_3D"  # the one processing folder of MRS T1, named for site and 
 # lead the Manual edit group (milestones C7 and C8); Review queue joins ahead
 # of them in milestone C6.
 NAV_GROUPS = [
-    ("Records", ["order", "seasons", "prompts"]),
+    ("Records", ["order", "editrows", "seasons", "prompts"]),
     ("Manual edit", ["review", "uploads", "timelines", "settings", "shelf", "manual"]),
     ("Voyager", ["runs", "v1runs", "params", "rewind", "spot", "workbench"]),
     ("Desktop", ["locks", "modules", "appearance", "floors", "gpu"]),
@@ -75,7 +76,7 @@ ALL_TABS = [key for _group, keys in NAV_GROUPS for key in keys]
 # The panel's scripts in load order: the pane seam first, then one script per
 # group of panes (program C spec 5.3).
 PANEL_SCRIPT_NAMES = ["voyager_tools.js", "vt_settings.js", "vt_uploads.js", "vt_timelines.js", "vt_review.js",
-                      "vt_v1runs.js"]
+                      "vt_v1runs.js", "vt_edit_rows.js"]
 PANEL_SCRIPT_URLS = ["/voyager-tools/static/" + name + "?v=" + views.ASSET_VERSION for name in PANEL_SCRIPT_NAMES]
 
 SEED_V1 = """# params_version: 1.0.0
@@ -388,6 +389,147 @@ class OrderRoutes(ToolsCase):
             r = self.client.post("/voyager-tools/api/order", json=body)
             self.assertEqual(r.status_code, 400, body)
             self.assertTrue(r.get_json()["error"])
+
+
+class EditRowRoutes(ToolsCase):
+    """T20261104-170721: GET/POST /api/edit-row, the Edit rows pane's one
+    admin replacement for the table's old per-row position chip, RENAME
+    button and process checkbox."""
+
+    def test_find_existing_row(self):
+        self.unlock()
+        r = self.client.get("/voyager-tools/api/edit-row", query_string={"readable_id": RID_DONE})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        row = r.get_json()["row"]
+        self.assertEqual(row["readable_id"], RID_DONE)
+        self.assertEqual(row["site"], "MRS")
+        self.assertEqual(row["site_name"], "Meri Shoal")
+        self.assertEqual(row["transect"], "T1")
+        self.assertEqual(row["year"], "2023")
+        self.assertEqual(row["season_token"], "ann")
+        self.assertEqual(row["process"], "true")
+        self.assertFalse(row["running"])
+
+    def test_find_unknown_id_is_404(self):
+        self.unlock()
+        r = self.client.get("/voyager-tools/api/edit-row", query_string={"readable_id": "ZZZ_T9_2099ann"})
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("ZZZ_T9_2099ann", r.get_json()["error"])
+
+    def test_find_missing_or_hostile_readable_id(self):
+        self.unlock()
+        r = self.client.get("/voyager-tools/api/edit-row")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.get("/voyager-tools/api/edit-row", query_string={"readable_id": "  "})
+        self.assertEqual(r.status_code, 400)
+        hostile = "../../../etc/passwd" + ("x" * 200)
+        r = self.client.get("/voyager-tools/api/edit-row", query_string={"readable_id": hostile})
+        self.assertEqual(r.status_code, 400, "an over-long id is refused before it ever reaches registry.get")
+
+    def test_find_gates_on_lock_and_admin(self):
+        r = self.client.get("/voyager-tools/api/edit-row", query_string={"readable_id": RID_DONE})
+        self.assertEqual(r.status_code, 401, "admin mode is required before the lookup runs")
+        self.unlock()
+        self.locked = True
+        r = self.client.get("/voyager-tools/api/edit-row", query_string={"readable_id": RID_DONE})
+        self.assertEqual(r.status_code, 423)
+
+    def test_rename_success_moves_the_row(self):
+        self.unlock()
+        new_id = "MRS_T1_2099ann"
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": "readable_id", "value": new_id, "initials": "lo"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["row"]["readable_id"], new_id)
+        self.assertIsNone(self.registry.get(RID_WAIT_A))
+        self.assertIsNotNone(self.registry.get(new_id))
+        with open(self.registry.EVENTS_CSV, newline="") as fh:
+            events = [row for row in csv.DictReader(fh) if row["field"] == "readable_id"]
+        self.assertEqual(events[-1]["new"], new_id)
+        self.assertEqual(events[-1]["actor"], "voyager_tools:LO")
+
+    def test_rename_malformed_new_id_is_400(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": "readable_id", "value": "not an id",
+                                   "initials": "LO"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("well-formed", r.get_json()["error"])
+        self.assertIsNotNone(self.registry.get(RID_WAIT_A), "a refused rename must not touch the row")
+
+    def test_rename_collision_is_409(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": "readable_id", "value": RID_WAIT_B,
+                                   "initials": "LO"})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("already exists", r.get_json()["error"])
+
+    def test_rename_unknown_row_is_404(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": "ZZZ_T9_2099ann", "field": "readable_id",
+                                   "value": "ZZZ_T9_2098ann", "initials": "LO"})
+        self.assertEqual(r.status_code, 404)
+
+    def test_rename_missing_initials_is_400(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": "readable_id", "value": "MRS_T1_2099ann"})
+        self.assertEqual(r.status_code, 400)
+        self.assertIsNotNone(self.registry.get(RID_WAIT_A))
+
+    def test_field_outside_the_allowed_set_is_400(self):
+        self.unlock()
+        for field in ("notes", "season_token", "scale_status"):
+            r = self.client.post("/voyager-tools/api/edit-row",
+                                 json={"readable_id": RID_WAIT_A, "field": field, "value": "x", "initials": "LO"})
+            self.assertEqual(r.status_code, 400, field)
+
+    def test_field_wrong_type_is_400(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": 123, "value": "x", "initials": "LO"})
+        self.assertEqual(r.status_code, 400)
+
+    def test_process_toggle_true_and_false(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": "process", "value": True, "initials": "lo"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json()["row"]["process"], "true")
+        self.assertEqual(self.registry.get(RID_WAIT_A)["process"], "true")
+        r = self.client.post("/voyager-tools/api/edit-row",
+                             json={"readable_id": RID_WAIT_A, "field": "process", "value": False, "initials": "LO"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.registry.get(RID_WAIT_A)["process"], "false")
+
+    def test_process_non_boolean_value_is_400(self):
+        self.unlock()
+        for value in ("true", 1, None, ["true"]):
+            r = self.client.post("/voyager-tools/api/edit-row",
+                                 json={"readable_id": RID_WAIT_A, "field": "process", "value": value, "initials": "LO"})
+            self.assertEqual(r.status_code, 400, value)
+
+    def test_rename_and_process_refused_while_the_row_is_live(self):
+        self.unlock()
+        self.registry.upsert(RID_DONE, {"stage": "aligning"}, "seed")
+        lock_path = os.path.join(self.folder, ".processing.lock")
+        fh = open(lock_path, "w")
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            r = self.client.post("/voyager-tools/api/edit-row",
+                                 json={"readable_id": RID_DONE, "field": "readable_id", "value": "MRS_T1_2099ann",
+                                       "initials": "LO"})
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("processing right now", r.get_json()["error"])
+            r = self.client.post("/voyager-tools/api/edit-row",
+                                 json={"readable_id": RID_DONE, "field": "process", "value": True, "initials": "LO"})
+            self.assertEqual(r.status_code, 409)
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+            fh.close()
+        self.assertEqual(self.registry.get(RID_DONE)["readable_id"], RID_DONE, "the refused rename never ran")
 
 
 class WorkbenchRoutes(ToolsCase):

@@ -44,6 +44,7 @@
     <nav class="vt-nav" role="tablist" aria-label="Panes" aria-orientation="vertical">
       <p class="vt-nav-group" role="presentation">Records</p>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="order" aria-controls="vt-order" aria-selected="true" title="Show the processing order table: reorder the transects Voyager 1 has not started, save the order, and lock it in.">Atlas edit</button>
+      <button type="button" class="vt-tab" role="tab" data-vt-tab="editrows" aria-controls="vt-editrows" aria-selected="false" title="Show one row found by its readable id: rename it, or take it out of the Voyager 1 queue without deleting it.">Edit rows</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="seasons" aria-controls="vt-seasons" aria-selected="false" title="Show the camera model, preprocessing and notes recorded for every season, and edit them.">Camera model</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="prompts" aria-controls="vt-prompts" aria-selected="false" title="Show the back-of-house guide to cataloguing a season and the prompts to give an agent.">Prompts doc</button>
       <p class="vt-nav-group" role="presentation">Manual edit</p>
@@ -103,6 +104,47 @@
           <button type="button" class="btn" data-vt="order-unlock-btn" title="Unlock the processing order so it can be changed again. VICARIUS clears the lock stamp from every line and writes one event.">Unlock</button>
         </div>
         <p class="result" data-vt="order-result" role="status"></p>
+      </section>
+
+      {# 1b. Edit rows: find a row by its readable id, rename it, or take it out of the Voyager 1 queue #}
+      <section class="vt-pane" id="vt-editrows" role="tabpanel" data-vt-pane="editrows" aria-labelledby="vt-editrows-h" hidden>
+        <div class="pane-head">
+          <h2 id="vt-editrows-h">Edit rows</h2>
+          <button type="button" class="tip" aria-label="About editing rows" title="Edit rows finds one registry row by its readable id and changes its identity: the readable id itself, or whether Voyager 1 processes it. VICARIUS signs every change voyager_tools:&lt;initials&gt; and writes it to the row's events; the processing order itself stays on the Atlas edit pane."><span>i</span></button>
+        </div>
+        <dl class="choices">
+          <div>
+            <dt><label for="vt-er-find">Readable id</label>
+                <button type="button" class="tip" aria-label="About finding a row" title="Type the exact readable id of the row to edit, for example MRS_T1_2023ann. VICARIUS looks it up in the registry."><span>?</span></button></dt>
+            <dd>
+              <input type="text" id="vt-er-find" class="vt-field w-name" maxlength="200" autocomplete="off" spellcheck="false" data-vt="er-find">
+              <button type="button" class="btn btn-mini" data-vt="er-find-btn" title="Look up the typed readable id. VICARIUS shows its current readable id and whether Voyager 1 processes it, or says the id is not in the registry.">Find row</button>
+            </dd>
+          </div>
+        </dl>
+        <p class="result" data-vt="er-find-result" role="status"></p>
+        <div data-vt="er-row" hidden>
+          <p class="count vt-line" data-vt="er-row-state"></p>
+          <dl class="choices">
+            <div>
+              <dt><label for="vt-er-rename">Rename to</label>
+                  <button type="button" class="tip" aria-label="About renaming" title="Type the row's new readable id, in the same SITE_T#_YEARtoken shape. VICARIUS re-derives the site, transect, year and season token from it and moves the row's events and snapshot folder to the new id; a folder already written on disk under the old id, including the frames folder, keeps its old name until it is renamed by hand."><span>?</span></button></dt>
+              <dd>
+                <input type="text" id="vt-er-rename" class="vt-field w-name" maxlength="200" autocomplete="off" spellcheck="false" data-vt="er-rename">
+                <button type="button" class="btn btn-mini" data-vt="er-rename-btn" title="Rename the found row to the id typed here, after a confirmation. VICARIUS refuses while the row is processing, when the new id is already taken, or when it is not a well-formed readable id.">Rename</button>
+              </dd>
+            </div>
+            <div>
+              <dt><label for="vt-er-process">Voyager 1 processes this timepoint</label>
+                  <button type="button" class="tip" aria-label="About this switch" title="Tick this to put the row back in the Voyager 1 queue; untick it to take the row out of the queue without deleting it. VICARIUS saves the change at once under your initials and keeps the row's place in the processing order either way."><span>?</span></button></dt>
+              <dd>
+                <label class="opt"><input type="checkbox" id="vt-er-process" data-vt="er-process"> <span data-vt="er-process-word">On</span></label>
+                <p class="count vt-line">Unticked, Voyager 1 skips this row; the row and its history stay in the registry.</p>
+              </dd>
+            </div>
+          </dl>
+        </div>
+        <p class="result" data-vt="er-result" role="status"></p>
       </section>
 
       {# 2. Clean workbench #}
