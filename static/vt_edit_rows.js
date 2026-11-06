@@ -11,9 +11,16 @@
  * applies to the same two fields. The processing order editor stays on
  * the Atlas edit pane; this pane never reorders anything.
  *
+ * 2026-11-05: the table's own per-row DELETE button moved here too, the
+ * same reason as the RENAME button (one admin control almost nobody used
+ * per row, crowding the id cell for every row instead). Delete goes
+ * through POST /api/edit-row/delete, which calls registry.delete_row,
+ * the same function atlas_views.py's POST /atlas/api/delete calls for
+ * the table's own delete.
+ *
  * The pure helpers (esc, seasonWord, rowFoundLine, renameConfirmLines,
- * editRowBody) are exported to node through module.exports for
- * tests/test_edit_rows_pins.py.
+ * deleteConfirmLines, editRowBody) are exported to node through
+ * module.exports for tests/test_edit_rows_pins.py.
  */
 (function () {
   "use strict";
@@ -60,6 +67,18 @@
     ];
   }
 
+  // deleteConfirmLines(id): the delete dialog's own sentences, kept as pure
+  // text so a test pins the exact warning without a DOM (the same facts
+  // atlas.js's own delete confirm lists for the table's delete).
+  function deleteConfirmLines(id) {
+    return [
+      "Delete " + id + "?",
+      "The row leaves the registry; VICARIUS keeps its history in events.csv and a copy in deleted_rows.csv.",
+      "Its snapshot folder moves under snapshots/_deleted; every video, processing folder and output on the " +
+        "NAS and the workbench stays exactly where it is.",
+    ];
+  }
+
   // editRowBody: the POST /api/edit-row body for either field this pane
   // writes, exactly the shape the route and atlas_views.api_edit's own
   // POST /atlas/api/edit both read (readable_id, field, value, initials).
@@ -67,9 +86,16 @@
     return { readable_id: readableId, field: field, value: value, initials: initials };
   }
 
+  // deleteRowBody: the POST /api/edit-row/delete body, exactly the shape
+  // api_edit_row_delete reads (readable_id, initials).
+  function deleteRowBody(readableId, initials) {
+    return { readable_id: readableId, initials: initials };
+  }
+
   var helpers = {
     esc: esc, seasonWord: seasonWord, rowFoundLine: rowFoundLine,
-    renameConfirmLines: renameConfirmLines, editRowBody: editRowBody,
+    renameConfirmLines: renameConfirmLines, deleteConfirmLines: deleteConfirmLines,
+    editRowBody: editRowBody, deleteRowBody: deleteRowBody,
   };
   if (typeof module === "object" && module && module.exports) module.exports = helpers;
   if (typeof window === "undefined") return;
@@ -88,6 +114,7 @@
       rowBox: ctx.q("er-row"), rowState: ctx.q("er-row-state"),
       rename: ctx.q("er-rename"), renameBtn: ctx.q("er-rename-btn"),
       process: ctx.q("er-process"), processWord: ctx.q("er-process-word"),
+      deleteBtn: ctx.q("er-delete-btn"),
       result: ctx.q("er-result"),
     };
     var st = { row: null, saving: false };
@@ -107,6 +134,7 @@
       el.rename.disabled = !!row.running;
       el.process.disabled = !!row.running;
       el.renameBtn.disabled = !!row.running;
+      el.deleteBtn.disabled = !!row.running;
     }
 
     function find() {
@@ -156,11 +184,39 @@
       }).then(function (ok) { if (ok) save("readable_id", newId); });
     }
 
+    // doDelete(id): POST /api/edit-row/delete, then clear the pane so a
+    // stale found row (and its now-wrong Rename and process fields) never
+    // lingers after the id it described is gone.
+    function doDelete(id) {
+      var initials = ctx.initials(el.result);
+      if (!initials || st.saving) return;
+      st.saving = true;
+      ctx.setResult(el.result, "");
+      ctx.api("/api/edit-row/delete", { method: "POST", body: deleteRowBody(id, initials) }).then(function (res) {
+        st.saving = false;
+        if (ctx.isRelocked()) return;
+        if (!res.ok) { ctx.fail(el.result, res); return; }
+        ctx.setResult(el.result, "Deleted " + id + ".");
+        el.find.value = "";
+        showRow(null);
+      });
+    }
+
+    function remove() {
+      if (!st.row) return;
+      var id = st.row.readable_id;
+      ctx.confirmDialog({
+        title: "Delete " + id + "?", lines: deleteConfirmLines(id),
+        okLabel: "Delete this row",
+      }).then(function (ok) { if (ok) doDelete(id); });
+    }
+
     el.findBtn.addEventListener("click", find);
     el.find.addEventListener("keydown", function (e) {
       if (e.key === "Enter") { e.preventDefault(); find(); }
     });
     el.renameBtn.addEventListener("click", rename);
+    el.deleteBtn.addEventListener("click", remove);
     el.process.addEventListener("change", function () {
       var on = el.process.checked;
       el.processWord.textContent = on ? "On" : "Off";

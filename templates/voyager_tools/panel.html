@@ -124,7 +124,7 @@
       <section class="vt-pane" id="vt-editrows" role="tabpanel" data-vt-pane="editrows" aria-labelledby="vt-editrows-h" hidden>
         <div class="pane-head">
           <h2 id="vt-editrows-h">Edit rows</h2>
-          <button type="button" class="tip" aria-label="About editing rows" title="Edit rows finds one registry row by its readable id and changes its identity: the readable id itself, or whether Voyager 1 processes it. VICARIUS signs every change voyager_tools:&lt;initials&gt; and writes it to the row's events; the processing order itself stays on the Atlas edit pane."><span>i</span></button>
+          <button type="button" class="tip" aria-label="About editing rows" title="Edit rows finds one registry row by its readable id and changes its identity: the readable id itself, whether Voyager 1 processes it, or removes the row entirely. VICARIUS signs every change voyager_tools:&lt;initials&gt; and writes it to the row's events; the processing order itself stays on the Atlas edit pane."><span>i</span></button>
         </div>
         <dl class="choices">
           <div>
@@ -146,6 +146,13 @@
               <dd>
                 <input type="text" id="vt-er-rename" class="vt-field w-name" maxlength="200" autocomplete="off" spellcheck="false" data-vt="er-rename">
                 <button type="button" class="btn btn-mini" data-vt="er-rename-btn" title="Rename the found row to the id typed here, after a confirmation. VICARIUS refuses while the row is processing, when the new id is already taken, or when it is not a well-formed readable id.">Rename</button>
+              </dd>
+            </div>
+            <div>
+              <dt><span id="vt-er-delete-label">Delete row</span>
+                  <button type="button" class="tip" aria-label="About deleting" title="A deleted row is archived, not destroyed: VICARIUS keeps its history in events.csv and a copy in deleted_rows.csv, moves its snapshot folder under snapshots/_deleted, and leaves every video, processing folder and output on the NAS and the workbench exactly where it is."><span>?</span></button></dt>
+              <dd>
+                <button type="button" class="btn btn-mini btn-danger" data-vt="er-delete-btn" title="Delete the found row from the registry, after a confirmation that names the row and asks for your initials. VICARIUS refuses while the row is processing right now.">Delete row</button>
               </dd>
             </div>
             <div>

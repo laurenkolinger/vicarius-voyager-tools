@@ -1858,6 +1858,35 @@ def api_edit_row_save():
     return jsonify({"row": _edit_row_payload(row, registry)})
 
 
+@voyager_tools_bp.route("/api/edit-row/delete", methods=["POST"])
+@guarded
+def api_edit_row_delete():
+    """Delete the row the Edit rows pane found: {readable_id, initials} -> {deleted: true}.
+
+    Through registry.delete_row, the same function atlas_views.api_delete
+    calls for the table's own delete: the row leaves the registry and every
+    sidecar, its record moves to deleted_rows.csv, its snapshot folder (if
+    any) moves under snapshots/_deleted, one "row / deleted" event follows.
+    404 when the id is not in the registry, 409 while a run holds its
+    processing lock (the same guard rename and process both apply above).
+    """
+    body = _json_body()
+    readable_id = _readable_id(body)
+    actor = _actor(_initials(body))
+    registry = deps.registry()
+    if registry.get(readable_id) is None:
+        raise RequestError(f"{readable_id} is not in the registry.", HTTP_NOT_FOUND)
+    try:
+        registry.delete_row(readable_id, actor)
+    except KeyError:
+        raise RequestError(f"{readable_id} is not in the registry.", HTTP_NOT_FOUND)
+    except ValueError as exc:
+        raise RequestError(str(exc), HTTP_CONFLICT if RUNNING_PHRASE in str(exc) else HTTP_BAD_REQUEST)
+    except OSError as exc:
+        raise RequestError(str(exc), HTTP_SERVER_ERROR)
+    return jsonify({"deleted": True})
+
+
 __all__ = [
     "voyager_tools_bp", "deps", "Deps", "RequestError", "fragment_payload", "fragment_status", "guarded",
     "slice_section", "render_markdown", "lock_body_html", "lock_page_html", "admin_body_html", "gate_payload",
