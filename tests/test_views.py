@@ -562,6 +562,73 @@ class EditRowRoutes(ToolsCase):
         self.assertEqual(self.registry.get(RID_DONE)["readable_id"], RID_DONE, "the refused rename never ran")
 
 
+class EditRowDeleteRoutes(ToolsCase):
+    """2026-11-05: POST /api/edit-row/delete, the Edit rows pane's admin
+    replacement for the table's old per-row DELETE button, through the same
+    registry.delete_row atlas_views.api_delete calls for the table's own
+    delete."""
+
+    def test_delete_success_removes_the_row_and_logs_the_event(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row/delete",
+                             json={"readable_id": RID_WAIT_B, "initials": "lo"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.get_json(), {"deleted": True})
+        self.assertIsNone(self.registry.get(RID_WAIT_B))
+        with open(self.registry.EVENTS_CSV, newline="") as fh:
+            events = [row for row in csv.DictReader(fh) if row["field"] == "row" and row["new"] == "deleted"]
+        self.assertEqual(events[-1]["readable_id"], RID_WAIT_B)
+        self.assertEqual(events[-1]["actor"], "voyager_tools:LO")
+
+    def test_delete_unknown_row_is_404(self):
+        self.unlock()
+        r = self.client.post("/voyager-tools/api/edit-row/delete",
+                             json={"readable_id": "ZZZ_T9_2099ann", "initials": "LO"})
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("ZZZ_T9_2099ann", r.get_json()["error"])
+
+    def test_delete_missing_or_blank_initials_is_400(self):
+        self.unlock()
+        for body in ({"readable_id": RID_WAIT_B}, {"readable_id": RID_WAIT_B, "initials": "  "}):
+            r = self.client.post("/voyager-tools/api/edit-row/delete", json=body)
+            self.assertEqual(r.status_code, 400, body)
+        self.assertIsNotNone(self.registry.get(RID_WAIT_B), "a refused delete must not touch the row")
+
+    def test_delete_missing_or_hostile_readable_id_is_400(self):
+        self.unlock()
+        for body in ({"initials": "LO"}, {"readable_id": "  ", "initials": "LO"},
+                     {"readable_id": "../../../etc/passwd" + ("x" * 200), "initials": "LO"}):
+            r = self.client.post("/voyager-tools/api/edit-row/delete", json=body)
+            self.assertEqual(r.status_code, 400, body)
+
+    def test_delete_gates_on_lock_and_admin(self):
+        r = self.client.post("/voyager-tools/api/edit-row/delete",
+                             json={"readable_id": RID_WAIT_B, "initials": "LO"})
+        self.assertEqual(r.status_code, 401, "admin mode is required before the delete runs")
+        self.unlock()
+        self.locked = True
+        r = self.client.post("/voyager-tools/api/edit-row/delete",
+                             json={"readable_id": RID_WAIT_B, "initials": "LO"})
+        self.assertEqual(r.status_code, 423)
+        self.assertIsNotNone(self.registry.get(RID_WAIT_B))
+
+    def test_delete_refused_while_the_row_is_live(self):
+        self.unlock()
+        self.registry.upsert(RID_DONE, {"stage": "aligning"}, "seed")
+        lock_path = os.path.join(self.folder, ".processing.lock")
+        fh = open(lock_path, "w")
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            r = self.client.post("/voyager-tools/api/edit-row/delete",
+                                 json={"readable_id": RID_DONE, "initials": "LO"})
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("processing right now", r.get_json()["error"])
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+            fh.close()
+        self.assertIsNotNone(self.registry.get(RID_DONE), "the refused delete never ran")
+
+
 class ScaleBackfillRoutes(ToolsCase):
     """The Atlas edit tab's "Bring manual edit scales into the registry" (T20261104-170127)."""
 

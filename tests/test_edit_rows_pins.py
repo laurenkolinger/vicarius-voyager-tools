@@ -86,6 +86,18 @@ class PureHelpers(unittest.TestCase):
         body = run_node('return h.editRowBody("MRS_T1_2023ann", "process", true, "LO");')
         self.assertEqual(body, {"readable_id": "MRS_T1_2023ann", "field": "process", "value": True, "initials": "LO"})
 
+    def test_delete_confirm_lines_name_the_row_and_what_survives(self):
+        lines = run_node('return h.deleteConfirmLines("MRS_T1_2024ann");')
+        self.assertEqual(len(lines), 3)
+        self.assertIn("MRS_T1_2024ann", lines[0])
+        self.assertIn("deleted_rows.csv", lines[1])
+        self.assertIn("snapshots/_deleted", lines[2])
+        self.assertIn("NAS", lines[2])
+
+    def test_delete_row_body_shape(self):
+        body = run_node('return h.deleteRowBody("MRS_T1_2023ann", "LO");')
+        self.assertEqual(body, {"readable_id": "MRS_T1_2023ann", "initials": "LO"})
+
 
 class StaticGuards(unittest.TestCase):
     def setUp(self):
@@ -121,7 +133,7 @@ class StaticGuards(unittest.TestCase):
         self.assertEqual(len(fields), 3, "readable id, rename, process")
         glyphs = re.findall(r'<button type="button" class="tip" aria-label="[^"]+" title="[^"]+"><span>\?</span></button>',
                             section)
-        self.assertEqual(len(glyphs), 3, "one ? glyph per field")
+        self.assertEqual(len(glyphs), 4, "readable id, rename, delete, process")
         for field in fields:
             field_id = re.search(r'id="([^"]+)"', field)
             if field_id:
@@ -163,6 +175,28 @@ class StaticGuards(unittest.TestCase):
     def test_order_editing_is_not_duplicated_here(self):
         section = self.tpl[self.tpl.index('id="vt-editrows"'):self.tpl.index('id="vt-workbench"')]
         self.assertNotIn("data-vt=\"order-", section, "the processing order editor stays on the Atlas edit pane")
+
+    def test_delete_row_sits_beside_rename(self):
+        """2026-11-05: the table's own per-row DELETE button moved here,
+        next to Rename, the same replacement RENAME itself already had."""
+        section = self.tpl[self.tpl.index('id="vt-editrows"'):self.tpl.index('id="vt-workbench"')]
+        self.assertIn('data-vt="er-delete-btn"', section)
+        self.assertIn(">Delete row<", section)
+        self.assertLess(section.index('data-vt="er-rename-btn"'), section.index('data-vt="er-delete-btn"'),
+                         "Delete row must follow Rename in the markup")
+        self.assertIn("btn-danger", section)
+
+    def test_delete_wired_to_the_delete_route_and_a_confirm_dialog(self):
+        self.assertIn('el.deleteBtn.addEventListener("click", remove)', self.js)
+        self.assertIn("/api/edit-row/delete", self.js)
+        # rename() and remove() each open their own confirmDialog before posting.
+        self.assertEqual(self.js.count("ctx.confirmDialog({"), 2)
+
+    def test_pane_tip_mentions_deleting_a_row(self):
+        section = self.tpl[self.tpl.index('id="vt-editrows"'):self.tpl.index('id="vt-workbench"')]
+        pane_tip = re.search(r'aria-label="About editing rows" title="([^"]+)"', section)
+        self.assertIsNotNone(pane_tip)
+        self.assertIn("removes the row entirely", html.unescape(pane_tip.group(1)))
 
 
 if __name__ == "__main__":
