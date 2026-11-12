@@ -14,7 +14,7 @@
  *   GET  /manual-edit/api/jobs/<job>/projects/<psx>/dossier      {dossier}
  *   GET  /voyager-tools/api/timelines/detail?job=&psx=            {intervals}
  * and shows the state and round, the admin's initials, Open in Metashape,
- * the checks with the editor's explanations and the limits they were judged
+ * Mark done and Open the walkthrough (below), the checks with the editor's explanations and the limits they were judged
  * under, scale and alignment per chunk, the timings (time in Metashape by
  * round, opens, admin inspection time, time in editing, time in review so
  * far), the certification, the notes of the current round with every
@@ -23,7 +23,21 @@
  *   POST .../open            {initials}
  *   POST .../review          {decision, report, instructions, initials, start_upload}
  *   POST .../back-to-review  {initials}
- * The decision block holds the admin report, three radios (Mark for upload,
+ *   POST .../done            {initials}
+ * Mark done and Open the walkthrough are offered while the record says
+ * can_recheck (a missing key counts as true for a transect in review).
+ * Mark done starts an admin's check of the six checks again: it posts
+ * .../done with the pane's initials, then opens the manual edit module's
+ * checks window on the transect by that module's own window name and size, so
+ * a window already open for the transect is reused; a 409 shows the server's
+ * sentence on the pane's line. While the record says recheck_open the button
+ * reads Open the checks window and only opens the window. Open the walkthrough
+ * opens /popout/manual-edit?job=&psx= in the walkthrough's own window. While a
+ * recheck is open, or after Mark done was pressed here, the pane reads the
+ * record every RECHECK_POLL_MS (until it unmounts, the transect leaves
+ * review, or RECHECK_POLL_LIMIT_MS passes) and redraws the checks, the scale
+ * and alignment table, the state badge and the decision block, keeping the
+ * typed report and instructions in the draft. The decision block holds the admin report, three radios (Mark for upload,
  * Send back with instructions, Start over), Start the upload now (only with
  * Mark for upload), the instructions (only for the other two) and one
  * Record decision button; a stopped start over offers only Resume start
@@ -96,6 +110,19 @@
   var HTTP_CONFLICT = 409;
   var HTTP_SERVER_ERROR = 500;
   var HTTP_UNAVAILABLE = 503;
+  // The manual edit module's own windows (static/manual_edit.js): the walkthrough is one window per
+  // project, 440 px wide at the screen's right edge; the checks window is one per project and
+  // transect, 560 px wide beside it. The names must equal that module's so an open window is reused.
+  var POPOUT_WIDTH = 440;
+  var CHECKS_WIDTH = 560;
+  var WORKSPACE_POPOUT_URL = "/popout/manual-edit";
+  var CHECKS_POPOUT_URL = "/popout/manual-edit-checks";
+  var WALKTHROUGH_WINDOW_PREFIX = "manual-edit-walkthrough-";
+  var CHECKS_WINDOW_PREFIX = "manual-edit-checks-";
+  var WINDOW_INITIALS_KEY = "manualEdit.initials";  // the checks window reads this once from its own session storage
+  var STATE_REVIEW = "review";
+  var RECHECK_POLL_MS = 5000;
+  var RECHECK_POLL_LIMIT_MS = 30 * 60 * 1000;
   // B's start over moves the bench folder aside as <folder>_restart_<YYYYMMDD-HHMMSS> (jobstore.RESTART_ASIDE_MARK).
   var RESTART_ASIDE_MARK = "_restart_";
 
@@ -156,6 +183,9 @@
     loading: "Reading the review record...",
     recording: "Recording the decision...",
     opening: "Opening Metashape...",
+    startingChecks: "Starting the checks...",
+    checksBlocked: "The browser blocked the checks window; allow pop-ups for VICARIUS and press Open the checks window.",
+    walkthroughBlocked: "The browser blocked the walkthrough; allow pop-ups for VICARIUS and press Open the walkthrough again.",
     moving: "Moving the transect back to admin review...",
     noneInReview: "No transect is in admin review.",
     resumeKept: "VICARIUS resumes with the report and instructions written at the first Start over.",
@@ -202,6 +232,12 @@
     resumeConfirm: "Resume the stopped start over now, from the stage it reached.",
     reload: "Read the review record again, keeping the typed report and instructions.",
     unlock: "VICARIUS reads the review record again, keeping the typed text.",
+    markDone: "Start the six checks again on this transect. VICARIUS runs them in the checks window and signs " +
+      "the recheck with the initials in the box.",
+    checksWindow: "Bring back the checks window of this transect. VICARIUS starts nothing; the window shows " +
+      "the recheck already open.",
+    walkthrough: "Open the manual edit walkthrough on this transect. VICARIUS reuses the walkthrough window " +
+      "of this project when one is already open.",
     queueOpen: "Open this transect's checks, notes and decision. " +
       "VICARIUS keeps the list in place and refreshes it after a decision.",
   };
@@ -472,7 +508,52 @@
     return who ? "edited by " + who : LINE_NO_EDITOR;
   }
 
-  var helpers = { esc: esc, editedByText: editedByText,
+  // The window one project's walkthrough lives in; equals the manual edit module's walkthroughWindowName.
+  function walkthroughWindowName(jobId) {
+    return (WALKTHROUGH_WINDOW_PREFIX + jobId).replace(/[^A-Za-z0-9_-]/g, "-");
+  }
+
+  // The window one transect's checks run in; equals the manual edit module's checksWindowName.
+  function checksWindowName(jobId, psx) {
+    var stem = String(psx || "").replace(/\.psx$/i, "");
+    return (CHECKS_WINDOW_PREFIX + jobId + "-" + stem).replace(/[^A-Za-z0-9_-]/g, "-");
+  }
+
+  function popoutUrl(base, jobId, psx) {
+    return base + "?job=" + encodeURIComponent(jobId) + "&psx=" + encodeURIComponent(psx);
+  }
+
+  // The walkthrough of a job, started on one transect (interface I3).
+  function walkthroughUrl(jobId, psx) { return popoutUrl(WORKSPACE_POPOUT_URL, jobId, psx); }
+
+  // The checks window of one transect.
+  function checksUrl(jobId, psx) { return popoutUrl(CHECKS_POPOUT_URL, jobId, psx); }
+
+  // Whether Mark done and Open the walkthrough are offered: the transect is in
+  // review and the record does not say can_recheck is false (a record without the key counts as true).
+  function recheckOffered(d) {
+    return isObject(d) && d.state === STATE_REVIEW && d.can_recheck !== false;
+  }
+
+  // The Mark done button's label: Open the checks window while a recheck is already open.
+  function recheckLabel(d) {
+    return isObject(d) && d.recheck_open === true ? "Open the checks window" : "Mark done";
+  }
+
+  // Whether the pane re-reads the record by itself: a recheck is open on a transect in review.
+  function recheckPolling(d) {
+    return isObject(d) && d.state === STATE_REVIEW && d.recheck_open === true;
+  }
+
+  // The line shown when a re-read finds the transect no longer in review.
+  function leftReviewLine(state) {
+    return "The recheck is finished: the transect is now " + (STATE_WORDS[state] || state || "not recorded") + ".";
+  }
+
+  var helpers = { esc: esc, walkthroughWindowName: walkthroughWindowName, checksWindowName: checksWindowName,
+                  walkthroughUrl: walkthroughUrl, checksUrl: checksUrl, recheckOffered: recheckOffered,
+                  recheckLabel: recheckLabel, recheckPolling: recheckPolling, leftReviewLine: leftReviewLine,
+                  RULE_WORDS: RULE_WORDS, editedByText: editedByText,
                   levelWord: levelWord, roundLabel: roundLabel, astText: astText, spanText: spanText,
                   resultLine: resultLine, readyToRecord: readyToRecord, projectUrl: projectUrl, limitsLine: limitsLine,
                   restartConfirmText: restartConfirmText, scratchConfirmText: scratchConfirmText,
@@ -540,9 +621,19 @@
       'autocomplete="off" spellcheck="false" value="' + esc(initials) + '">') + "</dl>";
   }
 
-  function openHtml() {
+  // Mark done and Open the walkthrough, beside Open in Metashape; "" when the record allows no recheck.
+  function recheckHtml(d) {
+    if (!recheckOffered(d)) return "";
+    var tip = d.recheck_open === true ? TIPS.checksWindow : TIPS.markDone;
+    return '<button type="button" class="btn btn-mini" data-review-action="mark-done" title="' + esc(tip) + '">' +
+      esc(recheckLabel(d)) + '</button><button type="button" class="btn btn-mini" data-review-action="walkthrough" ' +
+      'title="' + esc(TIPS.walkthrough) + '">Open the walkthrough</button>';
+  }
+
+  function openHtml(d) {
     return '<div class="vt-review-open"><button type="button" class="btn btn-mini" data-review-action="open" title="' +
       esc(TIPS.open) + '">Open in Metashape</button>' +
+      '<span class="vt-review-recheck" data-review-part="recheck">' + recheckHtml(d) + "</span>" +
       '<span class="count vt-review-open-line" data-review-part="open-line" role="status"></span></div>';
   }
 
@@ -754,8 +845,9 @@
 
   // view = {draft, ids, initials, ownInitials, times, shelf, kept}.
   function paneHtml(d, view) {
-    return factsHtml(d) + (view.ownInitials ? initialsHtml(view.ids, view.initials) : "") + openHtml() + checksHtml(d) +
-      scaleAlignHtml(d) + timingsHtml(d, view.times) + certificationHtml(d) + notesHtml(d) + benchHtml(d) +
+    return factsHtml(d) + (view.ownInitials ? initialsHtml(view.ids, view.initials) : "") + openHtml(d) +
+      '<div data-review-part="checks">' + checksHtml(d) + "</div>" +
+      '<div data-review-part="scale">' + scaleAlignHtml(d) + "</div>" + timingsHtml(d, view.times) + certificationHtml(d) + notesHtml(d) + benchHtml(d) +
       decisionHtml(d, view.draft, view.ids, view.shelf, view.kept);
   }
 
@@ -833,7 +925,8 @@
     var n = ++mountCount;
     var ids = { initials: "vt-review-initials-" + n, report: "vt-review-report-" + n, choice: "vt-review-choice-" + n,
                 instructions: "vt-review-instructions-" + n, startUpload: "vt-review-start-" + n };
-    var st = { dossier: null, kept: null, busy: false, opening: false, recorded: false, relocked: false, live: true };
+    var st = { dossier: null, kept: null, busy: false, opening: false, recorded: false, relocked: false, live: true,
+              starting: false, watching: false, reading: false, pollTimer: null, pollSince: 0, sigs: {} };
     var session = window.VICADMINSESSION;
     var unsubscribe = session && typeof session.onChange === "function" ? session.onChange(function (change) {
       if (!root.isConnected) { st.live = false; return; }
@@ -932,6 +1025,86 @@
                                                     ownInitials: !panelInitials, shelf: shelf, kept: st.kept,
                                                     times: stateTimes(got[1].intervals, record.dossier.readable_ids) });
         if (flash) setLine(flash, "done");
+        st.sigs = signatures(record.dossier);
+        if (recheckPolling(record.dossier)) startPolling();
+        else if (record.dossier.state !== STATE_REVIEW) stopPolling();
+      });
+    }
+
+    // Poll bookkeeping: one timer, stopped by an unmount, a transect that left review, a relock
+    // and RECHECK_POLL_LIMIT_MS after it started; Mark done pressed here also asks for it (st.watching).
+    function startPolling() {
+      if (st.pollTimer !== null) return;
+      st.pollSince = Date.now();
+      st.pollTimer = setInterval(pollTick, RECHECK_POLL_MS);
+    }
+
+    function stopPolling() {
+      if (st.pollTimer !== null) { clearInterval(st.pollTimer); st.pollTimer = null; }
+      st.watching = false;
+    }
+
+    function pollTick() {
+      if (!st.live || !root.isConnected) { stopPolling(); return; }
+      if (Date.now() - st.pollSince > RECHECK_POLL_LIMIT_MS) { stopPolling(); return; }
+      if (st.reading || st.busy || st.starting || st.recorded) return;
+      refresh();
+    }
+
+    // What each redrawn part shows, as a comparable string; a part is swapped only when its
+    // string changed, so the decision block a person is typing in is not redrawn on every poll.
+    function signatures(d) {
+      return {
+        checks: JSON.stringify(d.checks),
+        scale: JSON.stringify([d.scale_check, d.align, d.rescale]),
+        state: JSON.stringify(stateBadge(d)),
+        recheck: JSON.stringify([recheckOffered(d), recheckLabel(d)]),
+        decision: JSON.stringify([d.state, d.round, d.decisions, d.can_return_to_review, d.restart])
+      };
+    }
+
+    // Draw a record read by the poll: the checks, the scale table, the state badge, the recheck
+    // buttons and the decision block. The typed text is saved to the draft first and read back
+    // from it, so it survives the redraw.
+    function applyDossier(d) {
+      st.dossier = d;
+      st.kept = isResume(d) ? resumeTexts(d.notes) : null;
+      var now = signatures(d);
+      var draw = {
+        checks: function () { part("checks").innerHTML = checksHtml(d); },
+        scale: function () { part("scale").innerHTML = scaleAlignHtml(d); },
+        state: function () { var badge = stateBadge(d); part("state").innerHTML = stateHtml(badge.role, badge.words); },
+        recheck: function () { part("recheck").innerHTML = recheckHtml(d); },
+        decision: function () {
+          saveDraft();
+          part("decision").outerHTML = decisionHtml(d, drafts[key] || {}, ids, shelf, st.kept);
+        }
+      };
+      Object.keys(draw).forEach(function (name) {
+        if (st.sigs[name] === now[name] || !part(name)) return;
+        st.sigs[name] = now[name];
+        draw[name]();
+      });
+      if (!recheckPolling(d) && !st.watching) stopPolling();
+    }
+
+    // Read the record again without clearing the pane. A transect that left review gets the
+    // pane's full view of its new state; a locked answer shows the relock line; any other
+    // failure leaves the pane as it is until the next tick.
+    function refresh() {
+      st.reading = true;
+      return readDossier().then(function (got) {
+        st.reading = false;
+        if (!st.live || st.recorded) return;
+        if (got.locked) { stopPolling(); showRelock(); return; }
+        if (got.error) return;
+        if (got.dossier.state !== STATE_REVIEW) {
+          stopPolling();
+          saveDraft();
+          load(leftReviewLine(got.dossier.state));
+          return;
+        }
+        applyDossier(got.dossier);
       });
     }
 
@@ -1012,7 +1185,9 @@
       delete drafts[key];
       rememberInitials(sent.initials);
       setBusy(false);
-      root.querySelectorAll("[data-review-field], [data-review-action=\"open\"], [data-review-action=\"record\"]")
+      stopPolling();
+      root.querySelectorAll("[data-review-field], [data-review-action=\"open\"], [data-review-action=\"record\"], " +
+        "[data-review-action=\"mark-done\"], [data-review-action=\"walkthrough\"]")
         .forEach(function (f) { f.disabled = true; });
       var next = uploadId ? STATE_UPLOADING : STATE_AFTER[sent.decision];
       var chipBox = part("state");
@@ -1109,6 +1284,87 @@
       });
     }
 
+    // A window of the manual edit module by its name: the named window is taken with an empty
+    // address first, which never navigates an existing one; it loads the address only when it is
+    // not showing it already (or when reload is true), so a window a person is working in is not
+    // wiped. beforeLoad(handle) runs first. Returns null when the browser blocks the window.
+    function openPopout(url, name, width, left, reload, beforeLoad) {
+      var features = "width=" + width + ",height=" + window.screen.availHeight + ",left=" + Math.max(0, left) + ",top=0";
+      var handle = window.open("", name, features);
+      if (!handle) return null;
+      if (typeof beforeLoad === "function") beforeLoad(handle);
+      var already = false;
+      try { already = (handle.location.pathname + handle.location.search) === url; } catch (e) { already = false; }
+      if (reload || !already) handle.location.href = url;
+      handle.focus();
+      return handle;
+    }
+
+    function resetOpenLine() {
+      var line = part("open-line");
+      if (line) line.className = "count vt-review-open-line";
+      return line;
+    }
+
+    function failOpenLine(line, text) {
+      line.className = "count vt-review-open-line is-error";
+      line.textContent = text;
+    }
+
+    // Open the manual edit walkthrough of this job on this transect.
+    function openWalkthrough() {
+      var line = resetOpenLine();
+      var handle = openPopout(walkthroughUrl(o.jobId, o.psx), walkthroughWindowName(o.jobId), POPOUT_WIDTH,
+                              window.screen.availWidth - POPOUT_WIDTH, false);
+      if (!handle) { failOpenLine(line, LINES.walkthroughBlocked); return; }
+      line.textContent = "The walkthrough of " + o.psx + " is open.";
+    }
+
+    // The checks window of this transect beside the walkthrough; the signing initials go straight
+    // into its own session storage, the way the walkthrough hands them on. started is true right
+    // after this pane posted .../done: the window then loads its address again to show the new run.
+    function openChecks(initials, started) {
+      var line = resetOpenLine();
+      var left = window.screen.availWidth - POPOUT_WIDTH - CHECKS_WIDTH;
+      var handle = openPopout(checksUrl(o.jobId, o.psx), checksWindowName(o.jobId, o.psx), CHECKS_WIDTH, left, started,
+        function (h) {
+          try { h.sessionStorage.setItem(WINDOW_INITIALS_KEY, initials); } catch (e) { /* another origin */ }
+        });
+      if (!handle) { failOpenLine(line, LINES.checksBlocked); return; }
+      line.textContent = started ? "The checks of " + o.psx + " run in their own window."
+        : "The checks window of " + o.psx + " is open.";
+    }
+
+    // Mark done: post .../done for an admin's check again, then open the checks window and watch
+    // the record. While a recheck is already open this only opens the window.
+    function markDone() {
+      if (st.starting || st.recorded || !st.dossier) return;
+      var line = resetOpenLine();
+      var initials = checkedInitials(line);
+      if (!initials) return;
+      if (st.dossier.recheck_open === true) { openChecks(initials, false); return; }
+      var button = root.querySelector('[data-review-action="mark-done"]');
+      st.starting = true;
+      if (button) button.disabled = true;
+      line.textContent = LINES.startingChecks;
+      postJSON(projectUrl(o.jobId, o.psx, "/done"), { initials: initials }).then(function (answer) {
+        if (!st.live) return;
+        st.starting = false;
+        if (button) button.disabled = st.recorded;
+        if (isLocked(answer.status, answer.body)) { noteAnswer(answer); showRelock(); return; }
+        if (answer.status !== HTTP_OK && answer.status !== HTTP_ACCEPTED) {
+          failOpenLine(line, refusalText(answer, "VICARIUS could not start the checks: "));
+          refresh();
+          return;
+        }
+        rememberInitials(initials);
+        st.watching = true;
+        startPolling();
+        openChecks(initials, true);
+        refresh();
+      });
+    }
+
     // Move a transect marked for upload back to admin review (ruling O3), then read the record again.
     function backToReview() {
       if (st.busy || st.recorded) return;
@@ -1152,6 +1408,8 @@
       if (!target || !root.contains(target) || target.disabled) return;
       var action = target.getAttribute("data-review-action");
       if (action === "open") openInMetashape();
+      else if (action === "mark-done") markDone();
+      else if (action === "walkthrough") openWalkthrough();
       else if (action === "record") decide();
       else if (action === "back") backToReview();
       else if (action === "restart-cancel") { part("confirm").hidden = true; setBusy(st.busy); }
@@ -1176,6 +1434,7 @@
     return {
       unmount: function () {
         st.live = false;
+        stopPolling();
         saveDraft();
         root.removeEventListener("click", onClick);
         root.removeEventListener("change", onChange);
