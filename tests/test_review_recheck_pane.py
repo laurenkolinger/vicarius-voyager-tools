@@ -120,7 +120,7 @@ class Buttons(RecheckCase):
         steps = r"""
         await mountFresh();
         check(results, 'label', act('mark-done').textContent === 'Open the checks window', act('mark-done').textContent);
-        check(results, 'tip_differs', /^Bring back/.test(act('mark-done').title), act('mark-done').title);
+        check(results, 'tip_differs', /^Press to open the checks window/.test(act('mark-done').title), act('mark-done').title);
         """
         self.run_recheck("rc_label", steps, [review(recheck_open=True)])
 
@@ -240,6 +240,20 @@ class Walkthrough(RecheckCase):
         """
         self.run_recheck("rc_walk_reuse", steps, [review()])
 
+    def test_a_walkthrough_open_on_another_transect_is_focused_and_not_navigated(self):
+        steps = r"""
+        await mountFresh();
+        var h = { name: WALK_NAME, hrefs: [], focused: 0, sessionStorage: { setItem: function () {} },
+                  location: { pathname: '/popout/manual-edit', search: '?job=' + JOB + '&psx=other.psx' },
+                  focus: function () { this.focused += 1; } };
+        window.__HANDLES__[WALK_NAME] = h;
+        act('walkthrough').click();
+        check(results, 'focused', await waitFor(function () { return h.focused === 1; }));
+        check(results, 'not_navigated', h.hrefs.length === 0, JSON.stringify(h.hrefs));
+        check(results, 'line', part('open-line').textContent === 'The walkthrough of this project is already open; pick the transect from its Project list.', part('open-line').textContent);
+        """
+        self.run_recheck("rc_walk_elsewhere", steps, [review()])
+
     def test_a_blocked_popup_says_so(self):
         steps = r"""
         window.__BLOCK__ = true;
@@ -268,7 +282,7 @@ class Polling(RecheckCase):
         check(results, 'new_state', await waitFor(function () { return part('decision') && part('decision').textContent.indexOf('No decision is open: the transect is marked for upload.') !== -1; }, 12000),
               part('decision') && part('decision').textContent);
         check(results, 'state_badge', part('state').textContent === 'marked for upload', part('state').textContent);
-        check(results, 'told_what_happened', line().indexOf('The recheck is finished: the transect is now marked for upload.') === 0, line());
+        check(results, 'told_what_happened', line().indexOf('The check again is finished: the transect is now marked for upload.') === 0, line());
         check(results, 'recheck_buttons_gone', !act('mark-done') && !act('walkthrough'));
         await sleep(100);
         var settled = calls('GET', PROJECT + '/dossier').length;
@@ -280,7 +294,7 @@ class Polling(RecheckCase):
         marked = review(state="upload", decisions=[], can_return_to_review=True, recheck_open=False, checks=six("oooooo"))
         self.run_recheck("rc_poll_pass", steps, [opened, green, marked], budget_ms=90000)
 
-    def test_a_failing_recheck_stays_in_review_and_keeps_polling_only_while_watching(self):
+    def test_a_failing_recheck_stays_in_review_and_stops_polling_once_the_check_again_is_closed(self):
         steps = r"""
         await mountFresh();
         act('mark-done').click();
@@ -289,11 +303,29 @@ class Polling(RecheckCase):
         check(results, 'polls_after_mark_done', await waitFor(function () { return calls('GET', PROJECT + '/dossier').length >= n + 2; }, 14000));
         check(results, 'new_record_drawn', await waitFor(function () { return qa('.vt-review-check .chip.role-failed').length === 2; }, 14000),
               String(qa('.vt-review-check .chip.role-failed').length));
+        check(results, 'closed_record_drawn', await waitFor(function () { return qa('.vt-review-check .chip.role-failed').length === 1; }, 14000));
         check(results, 'still_in_review', part('state').textContent === 'admin review' && !!fld('report'));
+        await sleep(100);
+        var settled = calls('GET', PROJECT + '/dossier').length;
+        await sleep(12000);
+        check(results, 'polling_stopped', calls('GET', PROJECT + '/dossier').length === settled, calls('GET', PROJECT + '/dossier').length + ' vs ' + settled);
         """
-        failing = review(checks=six("owwsos"))
-        failed = review(checks=six("oososo"))
-        self.run_recheck("rc_poll_fail", steps, [review(), failing, failed], budget_ms=90000)
+        opened = review(recheck_open=True)
+        failing = review(recheck_open=True, checks=six("owwsos"))
+        failed = review(checks=six("oosooo"))
+        self.run_recheck("rc_poll_fail", steps, [review(), opened, failing, failed], budget_ms=90000)
+
+    def test_polling_stops_after_a_read_that_shows_the_check_again_closed_in_review(self):
+        steps = r"""
+        await mountFresh();
+        check(results, 'drawn', await waitFor(function () { return qa('.vt-review-check .chip.role-failed').length === 2; }, 9000));
+        check(results, 'label_back', await waitFor(function () { return act('mark-done').textContent === 'Mark done'; }, 9000));
+        await sleep(100);
+        var settled = calls('GET', PROJECT + '/dossier').length;
+        await sleep(12000);
+        check(results, 'polling_stopped', calls('GET', PROJECT + '/dossier').length === settled, calls('GET', PROJECT + '/dossier').length + ' vs ' + settled);
+        """
+        self.run_recheck("rc_poll_closed", steps, [review(recheck_open=True), review(checks=six("oososo"))], budget_ms=90000)
 
     def test_no_polling_when_no_recheck_is_open_and_nothing_was_pressed(self):
         steps = r"""

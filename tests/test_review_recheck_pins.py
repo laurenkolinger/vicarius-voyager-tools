@@ -72,10 +72,10 @@ class RecheckHelpers(unittest.TestCase):
     def test_the_line_for_a_transect_that_left_review_names_where_it_went(self):
         got = run_node("""return [h.leftReviewLine("upload"), h.leftReviewLine("editing"), h.leftReviewLine("odd"),
           h.leftReviewLine(undefined)];""")
-        self.assertEqual(got[0], "The recheck is finished: the transect is now marked for upload.")
-        self.assertEqual(got[1], "The recheck is finished: the transect is now on the edit bench.")
-        self.assertEqual(got[2], "The recheck is finished: the transect is now odd.")
-        self.assertEqual(got[3], "The recheck is finished: the transect is now not recorded.")
+        self.assertEqual(got[0], "The check again is finished: the transect is now marked for upload.")
+        self.assertEqual(got[1], "The check again is finished: the transect is now on the edit bench.")
+        self.assertEqual(got[2], "The check again is finished: the transect is now odd.")
+        self.assertEqual(got[3], "The check again is finished: the transect is now not recorded.")
 
     def test_the_rule_words_cover_the_six_checks(self):
         got = run_node("""return [h.RULE_WORDS, h.LEVEL_ROLES];""")
@@ -126,5 +126,13 @@ class RecheckSource(unittest.TestCase):
         self.assertIn("stopPolling()", unmount[:400])
 
 
+class AssetVersion(unittest.TestCase):
+    def test_the_asset_version_moved_past_the_one_shipped_before_the_review_pane_changed(self):
+        text = (Path(__file__).resolve().parent.parent / "voyagertools" / "views.py").read_text()
+        self.assertNotIn('ASSET_VERSION = "20261105a"', text)
+        self.assertIn('ASSET_VERSION = "20261112a"', text)
+
+
 if __name__ == "__main__":
     unittest.main()
+

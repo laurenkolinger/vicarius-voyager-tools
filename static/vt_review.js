@@ -185,6 +185,7 @@
     opening: "Opening Metashape...",
     startingChecks: "Starting the checks...",
     checksBlocked: "The browser blocked the checks window; allow pop-ups for VICARIUS and press Open the checks window.",
+    walkthroughElsewhere: "The walkthrough of this project is already open; pick the transect from its Project list.",
     walkthroughBlocked: "The browser blocked the walkthrough; allow pop-ups for VICARIUS and press Open the walkthrough again.",
     moving: "Moving the transect back to admin review...",
     noneInReview: "No transect is in admin review.",
@@ -233,9 +234,9 @@
     reload: "Read the review record again, keeping the typed report and instructions.",
     unlock: "VICARIUS reads the review record again, keeping the typed text.",
     markDone: "Start the six checks again on this transect. VICARIUS runs them in the checks window and signs " +
-      "the recheck with the initials in the box.",
-    checksWindow: "Bring back the checks window of this transect. VICARIUS starts nothing; the window shows " +
-      "the recheck already open.",
+      "the check again with the initials in the box.",
+    checksWindow: "Press to open the checks window of this transect. VICARIUS starts nothing new and shows " +
+      "the checks already started.",
     walkthrough: "Open the manual edit walkthrough on this transect. VICARIUS reuses the walkthrough window " +
       "of this project when one is already open.",
     queueOpen: "Open this transect's checks, notes and decision. " +
@@ -547,7 +548,7 @@
 
   // The line shown when a re-read finds the transect no longer in review.
   function leftReviewLine(state) {
-    return "The recheck is finished: the transect is now " + (STATE_WORDS[state] || state || "not recorded") + ".";
+    return "The check again is finished: the transect is now " + (STATE_WORDS[state] || state || "not recorded") + ".";
   }
 
   var helpers = { esc: esc, walkthroughWindowName: walkthroughWindowName, checksWindowName: checksWindowName,
@@ -1032,7 +1033,8 @@
     }
 
     // Poll bookkeeping: one timer, stopped by an unmount, a transect that left review, a relock
-    // and RECHECK_POLL_LIMIT_MS after it started; Mark done pressed here also asks for it (st.watching).
+    // a read that shows the check again closed, and RECHECK_POLL_LIMIT_MS after it started; Mark done
+    // pressed here also starts it (st.watching).
     function startPolling() {
       if (st.pollTimer !== null) return;
       st.pollSince = Date.now();
@@ -1085,7 +1087,9 @@
         st.sigs[name] = now[name];
         draw[name]();
       });
-      if (!recheckPolling(d) && !st.watching) stopPolling();
+      // A read that shows the check again is not open ends the polling, whether it was open when the
+      // pane loaded or was started here; this read is the last one drawn.
+      if (!recheckPolling(d)) stopPolling();
     }
 
     // Read the record again without clearing the pane. A transect that left review gets the
@@ -1287,15 +1291,23 @@
     // A window of the manual edit module by its name: the named window is taken with an empty
     // address first, which never navigates an existing one; it loads the address only when it is
     // not showing it already (or when reload is true), so a window a person is working in is not
-    // wiped. beforeLoad(handle) runs first. Returns null when the browser blocks the window.
-    function openPopout(url, name, width, left, reload, beforeLoad) {
+    // wiped. beforeLoad(handle) runs first. Returns null when the browser blocks the window. With
+    // keepElsewhere, a window already showing the same base page on another address is brought to
+    // the front and not navigated (its unsaved typing stays); popoutKept then reads true.
+    var popoutKept = false;
+    function openPopout(url, name, width, left, reload, beforeLoad, keepElsewhere) {
       var features = "width=" + width + ",height=" + window.screen.availHeight + ",left=" + Math.max(0, left) + ",top=0";
       var handle = window.open("", name, features);
       if (!handle) return null;
       if (typeof beforeLoad === "function") beforeLoad(handle);
       var already = false;
-      try { already = (handle.location.pathname + handle.location.search) === url; } catch (e) { already = false; }
-      if (reload || !already) handle.location.href = url;
+      var elsewhere = false;
+      try {
+        already = (handle.location.pathname + handle.location.search) === url;
+        elsewhere = !already && handle.location.pathname === url.split("?")[0];
+      } catch (e) { already = false; elsewhere = false; }
+      popoutKept = !!keepElsewhere && elsewhere;
+      if (!popoutKept && (reload || !already)) handle.location.href = url;
       handle.focus();
       return handle;
     }
@@ -1315,8 +1327,9 @@
     function openWalkthrough() {
       var line = resetOpenLine();
       var handle = openPopout(walkthroughUrl(o.jobId, o.psx), walkthroughWindowName(o.jobId), POPOUT_WIDTH,
-                              window.screen.availWidth - POPOUT_WIDTH, false);
+                              window.screen.availWidth - POPOUT_WIDTH, false, null, true);
       if (!handle) { failOpenLine(line, LINES.walkthroughBlocked); return; }
+      if (popoutKept) { line.textContent = LINES.walkthroughElsewhere; return; }
       line.textContent = "The walkthrough of " + o.psx + " is open.";
     }
 
