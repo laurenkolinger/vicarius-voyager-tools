@@ -144,6 +144,15 @@ class Plans(Stage):
         self.assertFalse(items[self.out]["deletable"], "an output folder is never offered for removal here")
         self.assertEqual(items[self.out]["shelf_path"], f"{SHELF_PARENT}/{OUT}")
 
+    def test_working_copy_with_a_set_aside_row_is_still_disposable(self):
+        """A timepoint an admin set aside never ran Voyager 2, so it neither holds the copy back nor joins its rows."""
+        self.rows[2]["manual_edit_status"] = "review"
+        self.facts[self.rows[2]["readable_id"]] = {"set_aside": {"note": {"value": "Not a true replicate"}}}
+        item = self.by_path(self.plan())[self.proc]
+        self.assertEqual(item["status"], v2s.STATUS_DEPOSITED)
+        self.assertTrue(item["deletable"])
+        self.assertEqual(item["readable_ids"], list(IDS))
+
     def test_a_test_copy_is_never_offered(self):
         item = self.by_path(self.plan())[self.test_copy]
         self.assertEqual(item["status"], v2s.STATUS_TEST_COPY)

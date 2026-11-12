@@ -63,7 +63,8 @@
   var STATUS_ROLES = { "": "role-empty", awaiting: "role-attention", editing: "stage-bench", review: "stage-review",
                        upload: "stage-upload", done: "stage-edited" };
   var NOTE_WORDS = { editor_explanation: "Editor's explanation", check_note: "Check note", admin_review: "Admin review",
-                     return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale" };
+                     return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale",
+                     set_aside: "Set aside", set_aside_lifted: "Mark lifted" };
   var DECISION_WORDS = { upload: "marked for upload", "return": "sent back", restart: "started over" };
   var PHASE_WORDS = { draft: "draft", pulling: "pulling", editing: "editing", done: "complete", cancelled: "cancelled" };
   var FAILED_PREFIX = "failed_";  // manualedit.jobstore.FAILED_PREFIX: failed_pulling is a pull that failed

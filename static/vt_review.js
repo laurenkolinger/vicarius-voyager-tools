@@ -154,7 +154,8 @@
   var RULE_WORDS = { chunks: "Chunks present", transform: "Transforms", faces: "Crop", scale: "Scale",
                      align: "Alignment", steps: "Checklist" };
   var KIND_WORDS = { editor_explanation: "Editor explanation", check_note: "Check note", admin_review: "Admin review",
-                     return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale" };
+                     return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale",
+                     set_aside: "Set aside", set_aside_lifted: "Mark lifted" };
   var NOTE_DECISION_WORDS = { upload: "Marked for upload", return: "Sent back to the editor", restart: "Start over",
                               scratch: "Back to the ordering queue" };
   // The fourth decision reads differently enough from the other three (it
@@ -650,11 +651,16 @@
         dimLine([note.by, note.at ? astText(note.at) : ""].filter(Boolean).join(", ")) : "") + "</li>";
   }
 
+  // The set-aside module (static/vt_setaside.js), or null when its script is not loaded.
+  function setAsideLib() { return typeof window !== "undefined" && window.VoyagerToolsSetAside || null; }
+
   function checksHtml(d) {
     var checks = isObject(d.checks) ? d.checks : null;
     var items = checks ? listOf(checks.items) : [];
     var limits = limitsLine((checks && checks.settings) || d.settings);
-    return sectionHead("Checks", TIPS.checks) +
+    var lib = setAsideLib();
+    var reasons = lib ? lib.reasonsLine(checks) : "";
+    return sectionHead("Checks", TIPS.checks) + (reasons ? dimLine(reasons) : "") +
       (items.length ? '<ul class="vt-review-checks">' + items.map(checkItemHtml).join("") + "</ul>"
         : dimLine("No checks are recorded for this round.")) + (limits ? dimLine(limits) : "");
   }
@@ -848,7 +854,8 @@
   function paneHtml(d, view) {
     return factsHtml(d) + (view.ownInitials ? initialsHtml(view.ids, view.initials) : "") + openHtml(d) +
       '<div data-review-part="checks">' + checksHtml(d) + "</div>" +
-      '<div data-review-part="scale">' + scaleAlignHtml(d) + "</div>" + timingsHtml(d, view.times) + certificationHtml(d) + notesHtml(d) + benchHtml(d) +
+      '<div data-review-part="scale">' + scaleAlignHtml(d) + "</div>" +
+      '<div data-review-part="setaside" class="vt-setaside-host"></div>' + timingsHtml(d, view.times) + certificationHtml(d) + notesHtml(d) + benchHtml(d) +
       decisionHtml(d, view.draft, view.ids, view.shelf, view.kept);
   }
 
@@ -1006,6 +1013,27 @@
       });
     }
 
+    // The timepoint states and the admin's set-aside controls (static/vt_setaside.js) in their part.
+    function bindSetAside() {
+      var lib = setAsideLib();
+      var host = part("setaside");
+      st.setAside = null;
+      if (!lib || !host) return;
+      st.setAside = lib.bind(host, {
+        jobId: o.jobId, psx: o.psx, request: requestJSON,
+        dossier: function () { return st.dossier; },
+        projectUrl: function (leaf) { return projectUrl(o.jobId, o.psx, leaf); },
+        initials: function () { var box = initialsBox(); return box ? box.value : ""; },
+        guard: function (answer) {
+          if (!isLocked(answer.status, answer.body)) return false;
+          noteAnswer(answer);
+          showRelock();
+          return true;
+        },
+        onChange: function () { refresh(); }
+      });
+    }
+
     // Read the record and the intervals, then draw the review; flash is a
     // result line to show once drawn (the answer of a Back to admin review).
     function load(flash) {
@@ -1027,6 +1055,7 @@
                                                     times: stateTimes(got[1].intervals, record.dossier.readable_ids) });
         if (flash) setLine(flash, "done");
         st.sigs = signatures(record.dossier);
+        bindSetAside();
         if (recheckPolling(record.dossier)) startPolling();
         else if (record.dossier.state !== STATE_REVIEW) stopPolling();
       });
@@ -1061,7 +1090,8 @@
         scale: JSON.stringify([d.scale_check, d.align, d.rescale]),
         state: JSON.stringify(stateBadge(d)),
         recheck: JSON.stringify([recheckOffered(d), recheckLabel(d)]),
-        decision: JSON.stringify([d.state, d.round, d.decisions, d.can_return_to_review, d.restart])
+        decision: JSON.stringify([d.state, d.round, d.decisions, d.can_return_to_review, d.restart]),
+        setaside: JSON.stringify([d.left_out, d.recheck_open])
       };
     }
 
@@ -1077,6 +1107,7 @@
         scale: function () { part("scale").innerHTML = scaleAlignHtml(d); },
         state: function () { var badge = stateBadge(d); part("state").innerHTML = stateHtml(badge.role, badge.words); },
         recheck: function () { part("recheck").innerHTML = recheckHtml(d); },
+        setaside: function () { if (st.setAside) st.setAside.reload(); },
         decision: function () {
           saveDraft();
           part("decision").outerHTML = decisionHtml(d, drafts[key] || {}, ids, shelf, st.kept);
