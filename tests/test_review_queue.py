@@ -67,7 +67,7 @@ def job_rows(ids, psx, site_name=""):
 
 def checks(*levels):
     """A checks record whose items carry the given levels."""
-    return {"at": "2026-09-27T09:30:00-04:00", "items": [{"level": level, "rule": "scale"} for level in levels]}
+    return {"at": "2026-09-27T09:58:10-04:00", "items": [{"level": level, "rule": "scale"} for level in levels]}
 
 
 def jobs():
@@ -112,6 +112,21 @@ class QueueItems(unittest.TestCase):
         self.assertEqual((item["round"], item["editor"], item["confirmed_at"]), (1, "AB", "2026-09-27T09:58:10-04:00"))
         self.assertEqual((item["failed_checks"], item["warned_checks"]), (2, 1))
         self.assertEqual((item["processing_folder"], item["state"]), ("MRS_T2_3D", "review"))
+
+    def test_after_an_admins_check_again_the_time_is_the_checks_own_not_the_editors(self):
+        records = jobs()
+        project = records[0]["projects"][PSX["T2"]]
+        project["checks"] = dict(project["checks"], by="CD", at="2026-11-12T17:00:00-04:00")
+        project["recheck_certification"] = {"by": "CD", "at": "2026-11-12T17:00:00-04:00"}
+        item = queue(rows(review=T2), records)["items"][0]
+        self.assertEqual((item["editor"], item["confirmed_at"]), ("AB", "2026-11-12T17:00:00-04:00"))
+        self.assertEqual(item["failed_checks"], 2)
+
+    def test_a_checks_record_without_a_time_falls_back_to_the_certification(self):
+        records = jobs()
+        records[0]["projects"][PSX["T2"]]["checks"] = dict(records[0]["projects"][PSX["T2"]]["checks"], at="")
+        item = queue(rows(review=T2), records)["items"][0]
+        self.assertEqual(item["confirmed_at"], "2026-09-27T09:58:10-04:00")
 
     def test_a_transect_with_only_one_row_in_review_is_listed(self):
         out = queue(rows(review=T2[:1], others=T2[1:]), jobs())

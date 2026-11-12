@@ -82,12 +82,22 @@ def _transect_base(job: Mapping, transect: Mapping, project: Mapping) -> dict:
             "round": _round(project.get("round"))}
 
 
+def _checked_at(project: Mapping) -> str:
+    """When the checks record the row counts was made: its own `at`, else the certification's.
+
+    After an admin's check again the record is the admin's, so the time
+    belongs beside its failed count and not the editor's earlier confirmation.
+    """
+    return (_text(_mapping(project.get("checks")).get("at"))
+            or _text(_mapping(project.get("certification")).get("at")))
+
+
 def _item(job: Mapping, transect: Mapping, project: Mapping) -> dict:
     """One In review row."""
     failed, warned = _check_counts(project)
     return dict(_transect_base(job, transect, project), state=_text(project.get("state")),
                 editor=timelines.editor_of(project),
-                confirmed_at=_text(_mapping(project.get("certification")).get("at")),
+                confirmed_at=_checked_at(project),
                 failed_checks=failed, warned_checks=warned)
 
 
