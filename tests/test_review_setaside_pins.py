@@ -66,7 +66,8 @@ class Helpers(unittest.TestCase):
         self.assertEqual(html.count('class="vt-setaside-row"'), 4)
         for word in ("ordinary", "flagged", "set aside", "mark lifted"):
             self.assertIn(">" + word + "<", html)
-        self.assertIn("Flagged by MG: Reef &lt;b&gt;covered&lt;/b&gt; in silt", html)
+        self.assertIn("Flagged by MG", html)
+        self.assertEqual(html.count("covered"), 1, "the editor's reason is shown once, in the note box")
         self.assertIn("Set aside by LO: Not a true replicate", html)
         self.assertIn("Mark lifted by LO: Fixed it", html)
         self.assertIn("2026-11-12 10:05 AST", html)
@@ -83,17 +84,34 @@ class Helpers(unittest.TestCase):
     def test_controls_per_state(self):
         out = run_node(f"""var rows = {CHUNKS}.map(function (c) {{
           var html = h.blockHtml({{}}, [c], {{canSetAside: true}});
-          return ["set-aside", "flag-clear", "lift", "note"].filter(function (a) {{ return html.indexOf('data-action="' + a + '"') !== -1; }});
+          return ["set-aside-open", "set-aside", "flag-clear", "lift", "note"].filter(function (a) {{ return html.indexOf('data-action="' + a + '"') !== -1; }});
         }}); return rows;""")
-        self.assertEqual(out, [["set-aside", "note"], ["set-aside", "flag-clear", "note"], ["lift", "note"], []])
+        self.assertEqual(out, [["set-aside-open"], ["set-aside", "flag-clear", "note"], ["lift", "note"], []])
 
     def test_buttons_are_off_for_an_empty_note_and_while_a_check_again_is_open(self):
         out = run_node(f"""var open = h.blockHtml({{recheck_open: true}}, {CHUNKS}, {{canSetAside: true}});
           var plain = h.blockHtml({{}}, [{{label: "A", state: "", flag: null}}], {{canSetAside: true}});
           var refused = h.blockHtml({{}}, [{{label: "A", state: "", flag: null}}], {{canSetAside: false, refusal: "Not in admin review."}});
           return [(open.match(/<button[^>]*data-action="[a-z-]+"[^>]* disabled/g) || []).length, plain.indexOf("disabled") !== -1,
-                  open.indexOf("Waits for the check again, which is running now.") !== -1, refused.indexOf("Not in admin review.") !== -1];""")
-        self.assertEqual(out, [4, True, True, True])
+                  open.indexOf("Waits for the check again, which is running now.") !== -1, refused.indexOf("Not in admin review.") !== -1,
+                  / disabled/.test(refused)];""")
+        self.assertEqual(out, [4, False, True, True, True])
+
+    def test_an_unflagged_timepoint_shows_only_a_set_aside_link_until_it_is_opened(self):
+        out = run_node("""var closed = h.blockHtml({}, [{label: "A", state: "", flag: null}], {canSetAside: true});
+          var buttons = (closed.match(/<button[^>]*data-action="[a-z-]+"/g) || []).map(function (b) { return b.match(/data-action="([a-z-]+)"/)[1]; });
+          return [buttons, closed.indexOf("<textarea") !== -1, closed.indexOf(h.TIPS.asideOpen) !== -1];""")
+        self.assertEqual(out, [["set-aside-open"], False, True])
+
+    def test_a_flagged_timepoint_names_the_reason_once(self):
+        html = run_node("""return h.blockHtml({}, [{label: "B", state: "", flag: {reason: "Silt everywhere", by: "MG", at: ""}}], {canSetAside: true});""")
+        self.assertEqual(html.count("Silt everywhere"), 1)
+        self.assertIn("Flagged by MG", html)
+        self.assertNotIn("Flagged by MG:", html)
+
+    def test_a_read_only_row_without_a_note_box_still_names_the_reason(self):
+        html = run_node("""return h.blockHtml({left_out: [{label: "A", kind: "flagged", text: "Silt everywhere", by: "MG", at: ""}]}, null, {});""")
+        self.assertIn("Flagged by MG: Silt everywhere", html)
 
     def test_a_standing_flag_gets_the_review_line(self):
         out = run_node(f"""return [h.blockHtml({{}}, {CHUNKS}, {{}}).indexOf("Mark done keeps this transect in admin review while a timepoint is flagged.") !== -1,
@@ -172,6 +190,50 @@ class Helpers(unittest.TestCase):
         html = run_node(f"return h.blockHtml({{}}, {CHUNKS}, {{canSetAside: true}});")
         for tag in re.findall(r"<(?:button|textarea)[^>]*>", html):
             self.assertIn("title=", tag, tag)
+
+
+def run_review_node(body: str) -> object:
+    """Run a snippet under node with vt_review.js loaded as `h`; return the JSON it prints."""
+    review_js = CLONE / "static" / "vt_review.js"
+    script = ("const h = require(" + json.dumps(str(review_js)) + ");\n"
+              "const out = (function () {\n" + body + "\n})();\n"
+              "process.stdout.write(JSON.stringify(out));\n")
+    done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    if done.returncode != 0:
+        raise AssertionError("node failed: " + done.stderr[-1500:])
+    return json.loads(done.stdout)
+
+
+@unittest.skipUnless(NODE, "node is not installed on this box")
+class UploadHeldByAFlag(unittest.TestCase):
+    """Mark for upload is drawn off while a flag stands, with the server's sentence as the reason."""
+
+    def test_the_sentence_is_the_servers_for_one_and_for_two_flags(self):
+        out = run_review_node("""return [
+          h.uploadHeldLine({psx: "/x/MRS_T2_2023_2024.psx", left_out: [{label: "A", kind: "flagged"}, {label: "B", kind: "set_aside"}]}),
+          h.uploadHeldLine({psx: "MRS_T2_2023_2024.psx", left_out: [{label: "A", kind: "flagged"}, {label: "C", kind: "flagged"}]})];""")
+        self.assertEqual(out[0], "A is flagged, so MRS_T2_2023_2024.psx cannot be marked for upload; press Set aside, "
+                                 "press Rebuild a timepoint, or press Clear the flag first.")
+        self.assertEqual(out[1], "A, C are flagged, so MRS_T2_2023_2024.psx cannot be marked for upload; press Set aside, "
+                                 "press Rebuild a timepoint, or press Clear the flag first.")
+
+    def test_no_flag_no_sentence_whatever_the_shape(self):
+        out = run_review_node("""return [h.uploadHeldLine({left_out: [{label: "B", kind: "set_aside"}]}), h.uploadHeldLine({}),
+          h.uploadHeldLine(null), h.uploadHeldLine({left_out: "x"}), h.uploadHeldLine({left_out: [null, 3, {kind: "flagged"}]})];""")
+        self.assertEqual(out, ["", "", "", "", ""])
+
+    def test_a_held_upload_is_never_ready_to_record(self):
+        out = run_review_node("""var held = "A is flagged, so P.psx cannot be marked for upload.";
+          return [h.readyToRecord({decision: "upload", report: "ok", instructions: "", initials: "LO", uploadHeld: held}),
+                  h.readyToRecord({decision: "return", report: "ok", instructions: "again", initials: "LO", uploadHeld: held}).ok];""")
+        self.assertEqual(out[0], {"ok": False, "line": "A is flagged, so P.psx cannot be marked for upload."})
+        self.assertIs(out[1], True)
+
+    def test_the_new_line_follows_the_prose_rules(self):
+        line = run_review_node("return h.LINES.heldByFlag;")
+        self.assertNotRegex(line, r"[\u2013\u2014]")
+        self.assertIsNone(BANNED_WORD.search(line))
+        self.assertNotIn("chunk", line)
 
 
 class Source(unittest.TestCase):

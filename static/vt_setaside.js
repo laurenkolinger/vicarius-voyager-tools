@@ -25,6 +25,10 @@
  * Every string from a person or the server goes through esc(). A note typed and not sent is kept in
  * DRAFTS, so a redraw never loses it. A status is a chip, never a button; a control that cannot be
  * used is drawn disabled (the stylesheet removes its pointer).
+ *
+ * The block follows the manual edit walkthrough: a flagged timepoint shows its reason once, as the start of
+ * its note box; a timepoint that is not flagged shows only a Set aside link, which opens its note box (and
+ * a Cancel that closes it again).
  */
 (function () {
   "use strict";
@@ -43,6 +47,7 @@
     liftedChip: "An admin lifted the set-aside mark. VICARIUS keeps this timepoint out of Voyager 2 and VIGIL until Mark done has checked it.",
     note: "Type why this timepoint is set aside, up to 2,000 characters. VICARIUS shows the note in the checks window and in the atlas.",
     flaggedNote: "Edit the note; it starts as the editor's reason, up to 2,000 characters. VICARIUS shows the note in the checks window and in the atlas.",
+    asideOpen: "Press to write a note and set this timepoint aside. VICARIUS asks for the note first.",
     setAside: "Press to set this timepoint aside with the note. VICARIUS records your initials and the note in the atlas record.",
     clearFlag: "Press to clear the flag. VICARIUS puts this timepoint back in the checks.",
     liftNote: "Type why the mark is lifted. VICARIUS keeps the note in the notes history of this timepoint.",
@@ -51,6 +56,7 @@
 
   var LINES = {
     flagged: "Flagged by {by}: {reason}",
+    flaggedBy: "Flagged by {by}",
     setAside: "Set aside by {by}: {note}",
     lifted: "Mark lifted by {by}: {note}",
     keepsReview: "Mark done keeps this transect in admin review while a timepoint is flagged.",
@@ -72,6 +78,8 @@
 
   // Typed and not yet sent, keyed "<job>|<psx>|<label>".
   var DRAFTS = {};
+  // The timepoints whose note box an admin opened with Set aside and has not sent or cancelled, same keys.
+  var OPENED = {};
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
@@ -89,7 +97,7 @@
     return shown ? shown + " AST" : "";
   }
   function domId(label) { return "vt-sa-note-" + String(label).replace(/[^A-Za-z0-9_-]/g, "-"); }
-  function resetDrafts() { DRAFTS = {}; }
+  function resetDrafts() { DRAFTS = {}; OPENED = {}; }
 
   /* ---- rows ------------------------------------------------------------------ */
 
@@ -143,8 +151,10 @@
     return '<span class="vt-state vt-setaside-state is-' + kind + '"' + title + '><span class="chip ' + ROLES[kind] +
       '" aria-hidden="true"></span><span class="vt-setaside-word">' + esc(WORDS[kind]) + "</span></span>";
   }
-  function lineHtml(row) {
-    var template = row.kind === "flagged" ? LINES.flagged : (row.kind === "setAside" ? LINES.setAside : LINES.lifted);
+  // reasonElsewhere: the flag's reason is the start of the row's note box, so the line leaves it out.
+  function lineHtml(row, reasonElsewhere) {
+    var flagLine = reasonElsewhere ? LINES.flaggedBy : LINES.flagged;
+    var template = row.kind === "flagged" ? flagLine : (row.kind === "setAside" ? LINES.setAside : LINES.lifted);
     var body = fill(template, { by: row.by, note: row.note, reason: row.reason });
     var when = stamp(row.at);
     return '<p class="vt-review-dim vt-setaside-text">' + esc(body) +
@@ -153,7 +163,8 @@
   function buttonHtml(action, label, name, tip, flags) {
     var o = flags || {};
     return '<button type="button" class="btn btn-mini' + (o.primary ? " btn-primary" : "") + '" data-action="' + action +
-      '" data-chunk="' + esc(label) + '"' + (o.disabled ? " disabled" : "") + ' title="' + esc(tip) + '">' + esc(name) + "</button>";
+      '" data-chunk="' + esc(label) + '"' + (o.disabled ? " disabled" : "") + (tip ? ' title="' + esc(tip) + '"' : "") + ">" +
+      esc(name) + "</button>";
   }
   function noteHtml(row, value, tip, busy, draftKey) {
     var id = domId(row.label);
@@ -177,12 +188,18 @@
     }
     if (row.kind === "lifted") return head + lineHtml(row) + "</div>";
     var flagged = row.kind === "flagged";
+    if (!flagged && !OPENED[key] && DRAFTS[key] == null) {
+      return head + '<span class="vt-setaside-act">' +
+        buttonHtml("set-aside-open", row.label, "Set aside", TIPS.asideOpen, { disabled: busy || !view.canSetAside }) +
+        "</span></div>";
+    }
     var value = draftOr(key, flagged ? row.reason : "");
-    return head + (flagged ? lineHtml(row) : "") +
+    return head + (flagged ? lineHtml(row, true) : "") +
       noteHtml(row, value, flagged ? TIPS.flaggedNote : TIPS.note, busy, key) + '<div class="actions">' +
       buttonHtml("set-aside", row.label, "Set aside", TIPS.setAside,
         { primary: true, disabled: busy || !view.canSetAside || !value.trim() }) +
-      (flagged ? buttonHtml("flag-clear", row.label, "Clear the flag", TIPS.clearFlag, { disabled: busy || !view.canSetAside }) : "") +
+      (flagged ? buttonHtml("flag-clear", row.label, "Clear the flag", TIPS.clearFlag, { disabled: busy || !view.canSetAside })
+               : buttonHtml("set-aside-cancel", row.label, "Cancel", "", { disabled: busy })) +
       "</div>" + messageHtml() + "</div>";
   }
 
@@ -267,7 +284,9 @@
         if (ctx.guard && ctx.guard(answer)) return;
         if (answer.status === HTTP_OK) {
           var d = ctx.dossier() || {};
-          delete DRAFTS[String(d.job_id || "") + "|" + String(d.psx || "") + "|" + label];
+          var sentKey = String(d.job_id || "") + "|" + String(d.psx || "") + "|" + label;
+          delete DRAFTS[sentKey];
+          delete OPENED[sentKey];
           reload().then(function () { if (ctx.onChange) ctx.onChange(); });
           return;
         }
@@ -294,7 +313,15 @@
         var button = event.target && event.target.closest ? event.target.closest("button[data-action]") : null;
         if (!button || button.disabled) return;
         var action = button.getAttribute("data-action");
-        if (action === "set-aside" || action === "lift") {
+        if (action === "set-aside-open" || action === "set-aside-cancel") {
+          var d = ctx.dossier() || {};
+          var label = button.getAttribute("data-chunk");
+          var rowKey = String(d.job_id || "") + "|" + String(d.psx || "") + "|" + label;
+          if (action === "set-aside-open") OPENED[rowKey] = true; else { delete OPENED[rowKey]; delete DRAFTS[rowKey]; }
+          paint();
+          var field = root.querySelector('.vt-setaside-note[data-chunk="' + String(label).replace(/["\\]/g, "\\$&") + '"]');
+          if (field && field.focus) field.focus();
+        } else if (action === "set-aside" || action === "lift") {
           var note = noteOf(button);
           if (!note.trim()) { say(root, button.getAttribute("data-chunk"), LINES.noNote); return; }
           send(button, action === "lift" ? "/set-aside/lift" : "/set-aside", { note: note });

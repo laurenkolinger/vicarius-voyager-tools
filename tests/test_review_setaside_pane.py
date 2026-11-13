@@ -64,7 +64,7 @@ class SetAsidePane(ReviewCase):
         check(results, 'two_rows', rows.length === 2, rows.length);
         var text = part('setaside').textContent;
         var want = ['Flagged and set-aside timepoints', 'MRS_T2_2023ann', 'MRS_T2_2024ann', 'flagged', 'ordinary',
-                    'Flagged by MG: Reef <b>covered</b> in silt', '2026-11-12 10:05 AST',
+                    'Flagged by MG', '2026-11-12 10:05 AST',
                     'Mark done keeps this transect in admin review while a timepoint is flagged.'];
         var missing = want.filter(function (w) { return text.indexOf(w) === -1; });
         check(results, 'texts', missing.length === 0, missing.join(' | '));
@@ -73,8 +73,17 @@ class SetAsidePane(ReviewCase):
               part('checks').textContent);
         var note = rows[0].querySelector('.vt-setaside-note');
         check(results, 'note_starts_as_reason', note.value === 'Reef <b>covered</b> in silt', note.value);
-        check(results, 'clear_row_note_empty', rows[1].querySelector('.vt-setaside-note').value === '' &&
-              rows[1].querySelector('[data-action="set-aside"]').disabled === true);
+        check(results, 'reason_once', rows[0].querySelector('.vt-setaside-text').textContent.indexOf('covered') === -1 &&
+              part('setaside').textContent.split('covered').length === 2, part('setaside').textContent);
+        check(results, 'unflagged_shows_only_a_link', !rows[1].querySelector('.vt-setaside-note') &&
+              rows[1].querySelectorAll('button').length === 1 && rows[1].querySelector('[data-action="set-aside-open"]').textContent === 'Set aside');
+        rows[1].querySelector('[data-action="set-aside-open"]').click();
+        var row1 = qa('.vt-setaside-row')[1];
+        check(results, 'opens_its_note_box', row1.querySelector('.vt-setaside-note').value === '' &&
+              row1.querySelector('[data-action="set-aside"]').disabled === true && !!row1.querySelector('[data-action="set-aside-cancel"]'));
+        row1.querySelector('[data-action="set-aside-cancel"]').click();
+        check(results, 'cancel_closes_it', !qa('.vt-setaside-row')[1].querySelector('.vt-setaside-note') &&
+              !!qa('.vt-setaside-row')[1].querySelector('[data-action="set-aside-open"]'));
         var untipped = qa('.vt-setaside button, .vt-setaside textarea').filter(function (el) { return !el.getAttribute('title'); });
         check(results, 'tooltips', untipped.length === 0, untipped.map(function (e) { return e.outerHTML.slice(0, 50); }).join(' | '));
         var chips = qa('.vt-setaside button').filter(function (el) { return el.classList.contains('chip'); });
@@ -180,10 +189,55 @@ class SetAsidePane(ReviewCase):
         """
         self.run_review("open", steps, self.routes_with(flagged_review(recheck_open=True)))
 
+    def test_an_opened_unflagged_timepoint_posts_its_note(self):
+        steps = r"""
+        check(results, 'rendered', await mountFresh());
+        await waitFor(function () { return q('.vt-setaside-row'); });
+        setInput(fld('initials'), 'lo');
+        qa('.vt-setaside-row')[1].querySelector('[data-action="set-aside-open"]').click();
+        setInput(qa('.vt-setaside-row')[1].querySelector('.vt-setaside-note'), 'Not a replicate');
+        qa('.vt-setaside-row')[1].querySelector('[data-action="set-aside"]').click();
+        await waitFor(function () { return calls('POST', PROJECT + '/set-aside').length === 1; });
+        check(results, 'body', JSON.stringify(calls('POST', PROJECT + '/set-aside')[0].body) ===
+              JSON.stringify({note: 'Not a replicate', label: 'MRS_T2_2024ann', initials: 'LO'}),
+              JSON.stringify(calls('POST', PROJECT + '/set-aside')[0].body));
+        """
+        self.run_review("open_post", steps, self.routes_with(
+            flagged_review(), **{"POST " + SET_ASIDE: [{"body": {"job": {}}}]}))
+
+    def test_mark_for_upload_is_off_with_the_reason_while_a_flag_stands(self):
+        steps = r"""
+        check(results, 'rendered', await mountFresh());
+        await waitFor(function () { return q('.vt-setaside-row'); });
+        var upload = q('[data-review-field="decision"][value="upload"]');
+        check(results, 'upload_disabled', upload.disabled === true && !upload.checked);
+        check(results, 'upload_label_off', upload.closest('label').classList.contains('is-disabled'));
+        check(results, 'others_on', ['return', 'restart', 'scratch'].every(function (v) {
+          return q('[data-review-field="decision"][value="' + v + '"]').disabled === false; }));
+        var held = part('upload-held');
+        var want = 'MRS_T2_2023ann is flagged, so MRS_T2_2023_2024.psx cannot be marked for upload; press Set aside, ' +
+                   'press Rebuild a timepoint, or press Clear the flag first.';
+        check(results, 'reason_line', !!held && held.textContent === want, held ? held.textContent : 'no line');
+        check(results, 'one_line', qa('[data-review-part="upload-held"]').length === 1);
+        check(results, 'title', upload.getAttribute('title') === want);
+        """
+        self.run_review("held", steps, self.routes_with(flagged_review()))
+
+    def test_mark_for_upload_is_on_when_no_flag_stands_and_comes_back_when_the_flag_is_cleared(self):
+        steps = r"""
+        check(results, 'rendered', await mountFresh());
+        await waitFor(function () { return q('[data-review-field="decision"]'); });
+        var upload = q('[data-review-field="decision"][value="upload"]');
+        check(results, 'upload_enabled', upload.disabled === false && !part('upload-held'));
+        """
+        routes = self.routes_with(review(checks=six("oooooo")), read={"chunks": [], "can_set_aside": True, "refusal": ""})
+        self.run_review("not_held", steps, routes)
+
     def test_a_note_typed_survives_a_redraw(self):
         steps = r"""
         check(results, 'rendered', await mountFresh());
         await waitFor(function () { return q('.vt-setaside-row'); });
+        qa('.vt-setaside-row')[1].querySelector('[data-action="set-aside-open"]').click();
         setInput(qa('.vt-setaside-row')[1].querySelector('.vt-setaside-note'), 'half typed');
         var before = calls('GET', PROJECT + '/set-aside').length;
         await part('setaside').__vtSetAside.reload();
