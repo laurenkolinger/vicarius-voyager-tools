@@ -154,7 +154,8 @@
   var RULE_WORDS = { chunks: "Chunks present", transform: "Transforms", faces: "Crop", scale: "Scale",
                      align: "Alignment", steps: "Checklist" };
   var KIND_WORDS = { editor_explanation: "Editor explanation", check_note: "Check note", admin_review: "Admin review",
-                     return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale" };
+                     return_instructions: "Instructions to the editor", restart: "Start over", rescale: "Rescale",
+                     set_aside: "Set aside", set_aside_lifted: "Mark lifted" };
   var NOTE_DECISION_WORDS = { upload: "Marked for upload", return: "Sent back to the editor", restart: "Start over",
                               scratch: "Back to the ordering queue" };
   // The fourth decision reads differently enough from the other three (it
@@ -175,6 +176,7 @@
     longInstructions: "Keep the instructions to the editor to 2,000 characters.",
     instructionsOnUpload: "Clear the instructions to the editor, or choose Send back with instructions.",
     startUpload: "Untick Start the upload now, which goes only with Mark for upload.",
+    heldByFlag: "{labels} {verb} flagged, so {psx} cannot be marked for upload; press Set aside, press Rebuild a timepoint, or press Clear the flag first.",
     stale: "This transect changed since the review opened; reload it before deciding.",
     relock: "Admin mode ended. Unlock it to go on reviewing.",
     timeout: "No answer from the desktop after 30 s; the action may still have happened. Reload before trying again.",
@@ -333,6 +335,7 @@
     var f = form || {};
     var decision = String(f.decision || "");
     if (DECISIONS.indexOf(decision) === -1) return { ok: false, line: LINES.decision };
+    if (decision === "upload" && typeof f.uploadHeld === "string" && f.uploadHeld) return { ok: false, line: f.uploadHeld };
     var initials = String(f.initials || "").trim().toUpperCase();
     if (!INITIALS_RE.test(initials)) return { ok: false, line: LINES.initials };
     var report = String(f.report || "").trim();
@@ -560,7 +563,7 @@
                   restartConfirmText: restartConfirmText, scratchConfirmText: scratchConfirmText,
                   stateTimes: stateTimes, roundGroups: roundGroups,
                   queueMeta: queueMeta, transectWords: transectWords, resumeLine: resumeLine, resumeTexts: resumeTexts,
-                  stateBadge: stateBadge, refusalText: refusalText, STATE_ROLES: STATE_ROLES, LEVEL_ROLES: LEVEL_ROLES,
+                  stateBadge: stateBadge, refusalText: refusalText, uploadHeldLine: uploadHeldLine, formHtml: formHtml, STATE_ROLES: STATE_ROLES, LEVEL_ROLES: LEVEL_ROLES,
                   TIPS: TIPS, LINES: LINES, DECISIONS: DECISIONS, DECISION_LABELS: DECISION_LABELS,
                   RADIO_TIPS: RADIO_TIPS, STATE_WORDS: STATE_WORDS, NOTE_DECISION_WORDS: NOTE_DECISION_WORDS,
                   RESULT_WORDS: RESULT_WORDS, STATE_AFTER: STATE_AFTER };
@@ -650,11 +653,16 @@
         dimLine([note.by, note.at ? astText(note.at) : ""].filter(Boolean).join(", ")) : "") + "</li>";
   }
 
+  // The set-aside module (static/vt_setaside.js), or null when its script is not loaded.
+  function setAsideLib() { return typeof window !== "undefined" && window.VoyagerToolsSetAside || null; }
+
   function checksHtml(d) {
     var checks = isObject(d.checks) ? d.checks : null;
     var items = checks ? listOf(checks.items) : [];
     var limits = limitsLine((checks && checks.settings) || d.settings);
-    return sectionHead("Checks", TIPS.checks) +
+    var lib = setAsideLib();
+    var reasons = lib ? lib.reasonsLine(checks) : "";
+    return sectionHead("Checks", TIPS.checks) + (reasons ? dimLine(reasons) : "") +
       (items.length ? '<ul class="vt-review-checks">' + items.map(checkItemHtml).join("") + "</ul>"
         : dimLine("No checks are recorded for this round.")) + (limits ? dimLine(limits) : "");
   }
@@ -761,6 +769,18 @@
     return lines.map(function (l) { return dimLine(l, "vt-review-path"); }).join("");
   }
 
+  // The sentence that refuses Mark for upload while a flag stands on a timepoint of the transect (the
+  // server's own sentence, built from the dossier's flagged timepoints), or "" when none is flagged.
+  function uploadHeldLine(d) {
+    var labels = (Array.isArray(d && d.left_out) ? d.left_out : []).filter(function (e) {
+      return e && typeof e === "object" && e.kind === "flagged" && typeof e.label === "string" && e.label;
+    }).map(function (e) { return e.label; });
+    if (!labels.length) return "";
+    var psx = String(d.psx || "").split("/").pop();
+    return LINES.heldByFlag.replace("{labels}", labels.join(", ")).replace("{verb}", labels.length === 1 ? "is" : "are")
+      .replace("{psx}", psx);
+  }
+
   function offeredDecisions(d) { return Array.isArray(d.decisions) ? d.decisions : []; }
 
   function isResume(d) {
@@ -773,11 +793,14 @@
       '" maxlength="' + max + '">' + esc(value || "") + "</textarea>";
   }
 
-  function radiosHtml(ids, chosen) {
+  // held: the sentence that turns Mark for upload off ("" when it is on).
+  function radiosHtml(ids, chosen, held) {
     return '<span class="opts" role="radiogroup" aria-labelledby="' + ids.choice + '">' + DECISIONS.map(function (key) {
-      var tip = RADIO_TIPS[key] ? ' title="' + esc(RADIO_TIPS[key]) + '"' : "";
-      return '<label class="opt"><input type="radio" name="' + ids.choice + '" value="' + key + '"' + tip +
-        ' data-review-field="decision"' + (chosen === key ? " checked" : "") + "> " + esc(DECISION_LABELS[key]) + "</label>";
+      var off = key === "upload" && !!held;
+      var tip = off ? ' title="' + esc(held) + '"' : (RADIO_TIPS[key] ? ' title="' + esc(RADIO_TIPS[key]) + '"' : "");
+      return '<label class="opt' + (off ? " is-disabled" : "") + '"><input type="radio" name="' + ids.choice + '" value="' + key + '"' + tip +
+        ' data-review-field="decision"' + (chosen === key && !off ? " checked" : "") + (off ? " disabled" : "") + "> " +
+        esc(DECISION_LABELS[key]) + "</label>";
     }).join("") + "</span>";
   }
 
@@ -808,21 +831,23 @@
   // field and posts those texts again.
   function formHtml(d, draft, ids, shelf, kept) {
     var resume = isResume(d);
-    var chosen = resume ? DECISION_RESTART : (draft.decision || "");
+    var held = resume ? "" : uploadHeldLine(d);
+    var chosen = resume ? DECISION_RESTART : (held && draft.decision === "upload" ? "" : (draft.decision || ""));
     var hideTexts = resume && !!kept;
     var choices = (hideTexts ? "" : rowHtml(ids.report, "Admin report", TIPS.report,
       textareaHtml(ids.report, "report", 4, REPORT_MAX_CHARS, draft.report))) +
       (resume ? "" : '<div data-review-row="decision"><dt><span id="' + ids.choice + '">Next step</span>' +
-        glyph("?", "the next step", TIPS.choice) + '</dt><dd class="dd-list">' + radiosHtml(ids, chosen) + "</dd></div>") +
+        glyph("?", "the next step", TIPS.choice) + '</dt><dd class="dd-list">' + radiosHtml(ids, chosen, held) + "</dd></div>") +
       rowHtml(ids.startUpload, "Upload", TIPS.startUpload, '<label class="opt"><input type="checkbox" id="' +
-        ids.startUpload + '" data-review-field="start_upload"' + (draft.startUpload ? " checked" : "") +
+        ids.startUpload + '" data-review-field="start_upload"' + (chosen === "upload" && draft.startUpload ? " checked" : "") +
         "> Start the upload now</label>", ' data-review-row="start_upload"' + (chosen === "upload" ? "" : " hidden")) +
       (hideTexts ? "" : rowHtml(ids.instructions, "Instructions to the editor", TIPS.instructions,
         textareaHtml(ids.instructions, "instructions", 3, INSTRUCTIONS_MAX_CHARS, draft.instructions),
         ' data-review-row="instructions"' + (chosen && chosen !== "upload" ? "" : " hidden")));
     var label = resume ? RESUME_LABEL : "Record decision";
     var resumeLines = resume ? dimLine(resumeLine(d)) + dimLine(kept ? LINES.resumeKept : LINES.resumeRewrite) : "";
-    return resumeLines + (choices ? '<dl class="choices vt-review-choices">' + choices + "</dl>" : "") +
+    var heldLine = held ? '<p class="vt-review-dim vt-review-held" data-review-part="upload-held">' + esc(held) + "</p>" : "";
+    return resumeLines + (choices ? '<dl class="choices vt-review-choices">' + choices + "</dl>" : "") + heldLine +
       confirmHtml(d, resume, shelf) + '<div class="actions"><button type="button" class="btn btn-primary" ' +
       'data-review-action="record" title="' + esc(resume ? TIPS.resume : TIPS.record) + '"' +
       (chosen ? "" : " disabled") + ">" + esc(label) + "</button></div>" + lineHtml();
@@ -848,7 +873,8 @@
   function paneHtml(d, view) {
     return factsHtml(d) + (view.ownInitials ? initialsHtml(view.ids, view.initials) : "") + openHtml(d) +
       '<div data-review-part="checks">' + checksHtml(d) + "</div>" +
-      '<div data-review-part="scale">' + scaleAlignHtml(d) + "</div>" + timingsHtml(d, view.times) + certificationHtml(d) + notesHtml(d) + benchHtml(d) +
+      '<div data-review-part="scale">' + scaleAlignHtml(d) + "</div>" +
+      '<div data-review-part="setaside" class="vt-setaside-host"></div>' + timingsHtml(d, view.times) + certificationHtml(d) + notesHtml(d) + benchHtml(d) +
       decisionHtml(d, view.draft, view.ids, view.shelf, view.kept);
   }
 
@@ -1006,6 +1032,27 @@
       });
     }
 
+    // The timepoint states and the admin's set-aside controls (static/vt_setaside.js) in their part.
+    function bindSetAside() {
+      var lib = setAsideLib();
+      var host = part("setaside");
+      st.setAside = null;
+      if (!lib || !host) return;
+      st.setAside = lib.bind(host, {
+        jobId: o.jobId, psx: o.psx, request: requestJSON,
+        dossier: function () { return st.dossier; },
+        projectUrl: function (leaf) { return projectUrl(o.jobId, o.psx, leaf); },
+        initials: function () { var box = initialsBox(); return box ? box.value : ""; },
+        guard: function (answer) {
+          if (!isLocked(answer.status, answer.body)) return false;
+          noteAnswer(answer);
+          showRelock();
+          return true;
+        },
+        onChange: function () { refresh(); }
+      });
+    }
+
     // Read the record and the intervals, then draw the review; flash is a
     // result line to show once drawn (the answer of a Back to admin review).
     function load(flash) {
@@ -1027,6 +1074,7 @@
                                                     times: stateTimes(got[1].intervals, record.dossier.readable_ids) });
         if (flash) setLine(flash, "done");
         st.sigs = signatures(record.dossier);
+        bindSetAside();
         if (recheckPolling(record.dossier)) startPolling();
         else if (record.dossier.state !== STATE_REVIEW) stopPolling();
       });
@@ -1061,7 +1109,8 @@
         scale: JSON.stringify([d.scale_check, d.align, d.rescale]),
         state: JSON.stringify(stateBadge(d)),
         recheck: JSON.stringify([recheckOffered(d), recheckLabel(d)]),
-        decision: JSON.stringify([d.state, d.round, d.decisions, d.can_return_to_review, d.restart])
+        decision: JSON.stringify([d.state, d.round, d.decisions, d.can_return_to_review, d.restart, uploadHeldLine(d)]),
+        setaside: JSON.stringify([d.left_out, d.recheck_open])
       };
     }
 
@@ -1077,6 +1126,7 @@
         scale: function () { part("scale").innerHTML = scaleAlignHtml(d); },
         state: function () { var badge = stateBadge(d); part("state").innerHTML = stateHtml(badge.role, badge.words); },
         recheck: function () { part("recheck").innerHTML = recheckHtml(d); },
+        setaside: function () { if (st.setAside) st.setAside.reload(); },
         decision: function () {
           saveDraft();
           part("decision").outerHTML = decisionHtml(d, drafts[key] || {}, ids, shelf, st.kept);
@@ -1129,7 +1179,8 @@
       var texts = st.kept && isResume(st.dossier || {}) ? st.kept
         : { report: field("report") ? field("report").value : "", instructions: field("instructions") ? field("instructions").value : "" };
       return { decision: decision, report: texts.report, instructions: texts.instructions,
-               initials: initials ? initials.value : "", startUpload: decision === "upload" && !!(box && box.checked) };
+               initials: initials ? initials.value : "", startUpload: decision === "upload" && !!(box && box.checked),
+               uploadHeld: uploadHeldLine(st.dossier || {}) };
     }
 
     // Record one decision: re-read the record, post nothing if it changed,

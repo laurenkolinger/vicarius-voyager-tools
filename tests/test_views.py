@@ -76,7 +76,7 @@ NAV_GROUPS = [
 ALL_TABS = [key for _group, keys in NAV_GROUPS for key in keys]
 # The panel's scripts in load order: the pane seam first, then one script per
 # group of panes (program C spec 5.3).
-PANEL_SCRIPT_NAMES = ["voyager_tools.js", "vt_settings.js", "vt_uploads.js", "vt_timelines.js", "vt_review.js",
+PANEL_SCRIPT_NAMES = ["voyager_tools.js", "vt_settings.js", "vt_uploads.js", "vt_timelines.js", "vt_setaside.js", "vt_review.js",
                       "vt_v1runs.js", "vt_edit_rows.js"]
 PANEL_SCRIPT_URLS = ["/voyager-tools/static/" + name + "?v=" + views.ASSET_VERSION for name in PANEL_SCRIPT_NAMES]
 
@@ -1454,7 +1454,7 @@ class ReviewFragment(ToolsCase):
         self.assertEqual(payload["ui_style"], "voyager_tools_review")
         self.assertEqual(payload["opts"], {"jobId": job, "psx": self.PSX})
         self.assertEqual(payload["scripts"], ["/voyager-tools/static/" + name + "?v=" + views.ASSET_VERSION
-                                              for name in ("voyager_tools.js", "vt_uploads.js", "vt_review.js")])
+                                              for name in ("voyager_tools.js", "vt_uploads.js", "vt_setaside.js", "vt_review.js")])
         self.assertEqual(payload["styles"], ["/voyager-tools/static/voyager_tools.css?v=" + views.ASSET_VERSION])
         html = payload["html"]
         self.assertTrue(html.startswith('<section class="voyager-tools vt-review" data-vt-base="/voyager-tools"'))
