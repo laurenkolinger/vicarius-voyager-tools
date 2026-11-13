@@ -35,18 +35,18 @@
   var REASON_ORDER = ["failed", "flagged", "returned"];
 
   // Tooltips: a control opens with an imperative, what the system does next has VICARIUS as its
-  // subject, and none opens with "You". The strings equal the manual edit page's admin block.
+  // subject, and none opens with "You". The strings equal the manual edit page's admin block (static/manual_edit_setaside.js).
   var TIPS = {
-    head: "An admin sets a timepoint aside when it cannot be repaired. VICARIUS leaves it out of the checks, Rescale, Align chunks, Voyager 2 and VIGIL, and the atlas shows it in red.",
+    head: "An admin sets a timepoint aside when it cannot be edited to pass. VICARIUS leaves it out of the checks, Rescale, Align chunks, Voyager 2, VIGIL and VANGUARD, and the atlas shows it in red.",
     flaggedChip: "An editor flagged this timepoint. It is left out of the steps and the checks until an admin acts.",
     setAsideChip: "An admin set this timepoint aside; it is not a true replicate and no later step uses it.",
-    liftedChip: "An admin lifted the set-aside mark. A Mark done must check this timepoint before any later step uses it.",
+    liftedChip: "An admin lifted the set-aside mark. VICARIUS keeps this timepoint out of Voyager 2 and VIGIL until Mark done has checked it.",
     note: "Type why this timepoint is set aside, up to 2,000 characters. VICARIUS shows the note in the checks window and in the atlas.",
-    flaggedNote: "Edit why this timepoint is set aside, up to 2,000 characters; it starts as the editor's reason. VICARIUS shows the note in the checks window and in the atlas.",
+    flaggedNote: "Edit the note; it starts as the editor's reason, up to 2,000 characters. VICARIUS shows the note in the checks window and in the atlas.",
     setAside: "Press to set this timepoint aside with the note. VICARIUS records your initials and the note in the atlas record.",
-    clearFlag: "Press to clear the flag. VICARIUS puts this timepoint back in the checks; send the transect back to the editor if it still needs work.",
+    clearFlag: "Press to clear the flag. VICARIUS puts this timepoint back in the checks.",
     liftNote: "Type why the mark is lifted. VICARIUS keeps the note in the notes history of this timepoint.",
-    lift: "Press to lift the mark. VICARIUS keeps this timepoint out of Voyager 2 and VIGIL until a Mark done has checked it."
+    lift: "Press to lift the mark. VICARIUS keeps this timepoint out of Voyager 2 and VIGIL until Mark done has checked it."
   };
 
   var LINES = {
@@ -58,7 +58,7 @@
     waitRun: "the check again",
     noInitials: "Type your initials first.",
     noNote: "Type a note first.",
-    failed: "The request failed ({status}).",
+    failed: "The server did not answer ({status}); try again.",
     loading: "Reading the timepoints...",
     admin: "Switch on admin mode to set a timepoint aside or lift a mark."
   };

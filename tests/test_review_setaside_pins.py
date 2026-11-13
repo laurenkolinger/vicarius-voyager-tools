@@ -131,6 +131,33 @@ class Helpers(unittest.TestCase):
         self.assertNotIn("<script", html)
         self.assertNotIn("<i>", html.replace('<i class', ''))
 
+    def test_the_tooltips_that_name_the_lists_use_one_wording(self):
+        tips = run_node("return h.TIPS;")
+        self.assertEqual(tips["head"], "An admin sets a timepoint aside when it cannot be edited to pass. VICARIUS leaves it out of the checks, "
+                                       "Rescale, Align chunks, Voyager 2, VIGIL and VANGUARD, and the atlas shows it in red.")
+        self.assertEqual(tips["flaggedNote"], "Edit the note; it starts as the editor's reason, up to 2,000 characters. "
+                                              "VICARIUS shows the note in the checks window and in the atlas.")
+        self.assertEqual(tips["clearFlag"], "Press to clear the flag. VICARIUS puts this timepoint back in the checks.")
+        self.assertEqual(tips["liftedChip"], "An admin lifted the set-aside mark. VICARIUS keeps this timepoint out of Voyager 2 and VIGIL "
+                                             "until Mark done has checked it.")
+        self.assertTrue(tips["lift"].endswith("until Mark done has checked it."))
+        for key, tip in tips.items():
+            self.assertNotRegex(tip, r"\b(a|the) Mark done\b", key)
+            self.assertNotIn("Align timepoints", tip, key)
+
+    def test_the_failed_line_says_what_to_do_and_no_status_name(self):
+        lines = run_node("return h.LINES;")
+        self.assertEqual(lines["failed"], "The server did not answer ({status}); try again.")
+
+    def test_the_set_aside_chip_has_its_own_hatched_variant_and_failed_stays_solid(self):
+        css = (CLONE / "static" / "voyager_tools.css").read_text()
+        rule = re.search(r"\.voyager-tools \.vt-setaside-state\.is-setAside \.chip \{([^}]*)\}", css)
+        self.assertIsNotNone(rule, "no rule for the set-aside chip")
+        self.assertIn("repeating-linear-gradient(135deg", rule.group(1))
+        self.assertIn("var(--error", rule.group(1))
+        roles = (CLONE / "static" / "vicarius_roles.css").read_text()
+        self.assertNotIn("repeating-linear-gradient", roles, "the shared failed role stays solid")
+
     def test_every_tooltip_follows_the_rule(self):
         tips = run_node("return h.TIPS;")
         for key, tip in tips.items():
