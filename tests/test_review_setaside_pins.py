@@ -265,5 +265,34 @@ class Source(unittest.TestCase):
             self.assertTrue(selector.strip().startswith((".voyager-tools", "@media")), selector)
 
 
+@unittest.skipUnless(NODE, "node is not installed on this box")
+class StartUploadBoxCarriesNothingOverAFlag(unittest.TestCase):
+    """The Start the upload now box is drawn ticked only while Mark for upload is the chosen decision."""
+
+    REVIEW = HERE.parent / "static" / "vt_review.js"
+    DRAW = """var ids = {initials: "i", report: "r", choice: "c", instructions: "n", startUpload: "s"};
+      var d = {state: "review", decisions: ["upload", "return", "restart", "scratch"], psx: "/x/MRS_T2_2023_2024.psx", left_out: %s};
+      var html = h.formHtml(d, {report: "", instructions: "", decision: %s, startUpload: true}, ids, "", null);
+      return /data-review-field="start_upload"[^>]* checked/.test(html);"""
+
+    def draw(self, left_out: str, decision: str) -> object:
+        script = ("const h = require(" + json.dumps(str(self.REVIEW)) + ");\n"
+                  "const out = (function () {\n" + self.DRAW % (left_out, decision) + "\n})();\n"
+                  "process.stdout.write(JSON.stringify(out));\n")
+        done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr[-1500:])
+        return json.loads(done.stdout)
+
+    def test_a_tick_kept_in_the_draft_is_not_drawn_while_a_flag_stands(self):
+        flagged = '[{label: "MRS_T2_2023ann", kind: "flagged", text: "x", by: "MG", at: ""}]'
+        self.assertFalse(self.draw(flagged, '"upload"'))
+
+    def test_a_tick_kept_in_the_draft_is_not_drawn_after_the_flag_clears_with_no_decision(self):
+        self.assertFalse(self.draw("[]", '""'))
+
+    def test_the_tick_is_drawn_when_upload_is_chosen_and_nothing_holds_it(self):
+        self.assertTrue(self.draw("[]", '"upload"'))
+
+
 if __name__ == "__main__":
     unittest.main()

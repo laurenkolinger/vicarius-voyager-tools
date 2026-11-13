@@ -223,7 +223,7 @@ class SetAsidePane(ReviewCase):
         """
         self.run_review("held", steps, self.routes_with(flagged_review()))
 
-    def test_mark_for_upload_is_on_when_no_flag_stands_and_comes_back_when_the_flag_is_cleared(self):
+    def test_mark_for_upload_is_on_when_no_flag_stands(self):
         steps = r"""
         check(results, 'rendered', await mountFresh());
         await waitFor(function () { return q('[data-review-field="decision"]'); });

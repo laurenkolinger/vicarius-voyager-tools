@@ -563,7 +563,7 @@
                   restartConfirmText: restartConfirmText, scratchConfirmText: scratchConfirmText,
                   stateTimes: stateTimes, roundGroups: roundGroups,
                   queueMeta: queueMeta, transectWords: transectWords, resumeLine: resumeLine, resumeTexts: resumeTexts,
-                  stateBadge: stateBadge, refusalText: refusalText, uploadHeldLine: uploadHeldLine, STATE_ROLES: STATE_ROLES, LEVEL_ROLES: LEVEL_ROLES,
+                  stateBadge: stateBadge, refusalText: refusalText, uploadHeldLine: uploadHeldLine, formHtml: formHtml, STATE_ROLES: STATE_ROLES, LEVEL_ROLES: LEVEL_ROLES,
                   TIPS: TIPS, LINES: LINES, DECISIONS: DECISIONS, DECISION_LABELS: DECISION_LABELS,
                   RADIO_TIPS: RADIO_TIPS, STATE_WORDS: STATE_WORDS, NOTE_DECISION_WORDS: NOTE_DECISION_WORDS,
                   RESULT_WORDS: RESULT_WORDS, STATE_AFTER: STATE_AFTER };
@@ -839,7 +839,7 @@
       (resume ? "" : '<div data-review-row="decision"><dt><span id="' + ids.choice + '">Next step</span>' +
         glyph("?", "the next step", TIPS.choice) + '</dt><dd class="dd-list">' + radiosHtml(ids, chosen, held) + "</dd></div>") +
       rowHtml(ids.startUpload, "Upload", TIPS.startUpload, '<label class="opt"><input type="checkbox" id="' +
-        ids.startUpload + '" data-review-field="start_upload"' + (draft.startUpload ? " checked" : "") +
+        ids.startUpload + '" data-review-field="start_upload"' + (chosen === "upload" && draft.startUpload ? " checked" : "") +
         "> Start the upload now</label>", ' data-review-row="start_upload"' + (chosen === "upload" ? "" : " hidden")) +
       (hideTexts ? "" : rowHtml(ids.instructions, "Instructions to the editor", TIPS.instructions,
         textareaHtml(ids.instructions, "instructions", 3, INSTRUCTIONS_MAX_CHARS, draft.instructions),
