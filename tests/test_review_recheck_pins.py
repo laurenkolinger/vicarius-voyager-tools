@@ -130,7 +130,7 @@ class AssetVersion(unittest.TestCase):
     def test_the_asset_version_moved_past_the_one_shipped_before_the_review_pane_changed(self):
         text = (Path(__file__).resolve().parent.parent / "voyagertools" / "views.py").read_text()
         self.assertNotIn('ASSET_VERSION = "20261105a"', text)
-        self.assertIn('ASSET_VERSION = "20261112e"', text)
+        self.assertIn('ASSET_VERSION = "20261114a"', text)
 
 
 if __name__ == "__main__":
