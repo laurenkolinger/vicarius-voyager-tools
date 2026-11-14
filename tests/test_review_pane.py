@@ -649,6 +649,36 @@ class QueuePane(ReviewCase):
         """
         self.run_review("q_main", steps, self.queue_routes())
 
+    def test_a_review_resolved_elsewhere_closes_when_the_queue_no_longer_lists_it(self):
+        """A check again confirmed in the checks window takes the transect off the list; its open review goes."""
+        left = copy.deepcopy(QUEUE)
+        left["items"] = []
+        steps = QUEUE_PRELUDE + r"""
+        showPane('review');
+        await waitFor(function () { return openButtons().length === 3; });
+        openButtons()[0].click();
+        check(results, 'mounted', await waitFor(function () { return area().querySelector('[data-review-part="decision"]'); }));
+        window.__ROUTES__['GET /voyager-tools/api/review/queue'] = [{ body: LEFT }];
+        vt('review-refresh').click();
+        check(results, 'closed', await waitFor(function () { return area().hidden && area().innerHTML === ''; }), area().textContent.slice(0, 120));
+        check(results, 'line', vt('review-result').textContent === 'MRS T2 left admin review.', vt('review-result').textContent);
+        check(results, 'unselected', !q('#vt-review .row[aria-current="true"]'));
+        """.replace("LEFT", json.dumps(left))
+        self.run_review("q_left", steps, self.queue_routes())
+
+    def test_a_review_from_the_marked_for_upload_list_stays_open_on_a_reload(self):
+        """Only the admin review list closes its open review; a transect opened from another list stays."""
+        steps = QUEUE_PRELUDE + r"""
+        showPane('review');
+        await waitFor(function () { return openButtons().length === 3; });
+        openButtons()[2].click();
+        check(results, 'mounted', await waitFor(function () { return area().querySelector('.vt-review-body [data-review-part]'); }));
+        vt('review-refresh').click();
+        await waitFor(function () { return calls('GET', '/voyager-tools/api/review/queue').length >= 2; });
+        check(results, 'still_open', !area().hidden && !!area().querySelector('.vt-review-body [data-review-part]'));
+        """
+        self.run_review("q_keep_other", steps, self.queue_routes())
+
     def test_a_relock_unmounts_the_review_and_the_unlock_reopens_it_with_the_draft(self):
         steps = QUEUE_PRELUDE + r"""
         showPane('review');

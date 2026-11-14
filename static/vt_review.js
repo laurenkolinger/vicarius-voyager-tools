@@ -1573,7 +1573,7 @@
       area: ctx.q("review-area"), result: ctx.q("review-result")
     };
     var st = { lists: { items: [], stopped: [], returnable: [] }, timer: null, handle: null, open: null, reopen: null,
-               opening: false };
+               opening: false, openList: "", decided: false };
 
     function selectRow(key) {
       Array.prototype.forEach.call(ctx.pane.querySelectorAll("[data-vt-review-key]"), function (row) {
@@ -1608,7 +1608,8 @@
         if (!res.ok) { if (!ctx.isRelocked()) ctx.fail(el.result, res); return; }
         ctx.setResult(el.result, "");
         render(res.data || {});
-        if (st.reopen && !st.handle) { var again = st.reopen; st.reopen = null; openReview(again); }
+        closeIfResolvedElsewhere();
+        if (st.reopen && !st.handle) { var again = st.reopen; st.reopen = null; openReview(again, st.reopenList); }
       });
     }
 
@@ -1617,6 +1618,18 @@
     function schedule() {
       if (st.timer !== null) return;
       st.timer = setInterval(function () { if (ctx.isShown() && !st.opening) load(); }, QUEUE_POLL_MS);
+    }
+
+    // An open review from the admin review list whose transect left that list without a decision
+    // here (a check again confirmed in the checks window, or another admin's decision) closes, with
+    // one line saying so; a review that recorded its own decision keeps its result on screen.
+    function closeIfResolvedElsewhere() {
+      var open = st.open;
+      if (!open || st.openList !== "items" || st.decided || st.opening) return;
+      var still = st.lists.items.some(function (it) { return it.job_id === open.job_id && it.psx === open.psx; });
+      if (still) return;
+      closeReview();
+      ctx.setResult(el.result, esc(transectWords(open) + " left admin review."));
     }
 
     function closeReview() {
@@ -1631,7 +1644,7 @@
     // text stays in drafts), and reopen it when the pane loads again.
     ctx.onStop(function () {
       if (st.timer !== null) { clearInterval(st.timer); st.timer = null; }
-      if (st.handle) { st.reopen = st.open; st.handle.unmount(); st.handle = null; }
+      if (st.handle) { st.reopen = st.open; st.reopenList = st.openList; st.handle.unmount(); st.handle = null; }
     });
 
     // The area's heading and Close; the fragment's own head names the transect.
@@ -1641,11 +1654,13 @@
         '<button type="button" class="btn btn-mini" data-vt="review-close">Close</button></div>';
     }
 
-    function openReview(item) {
+    function openReview(item, list) {
       if (st.opening) return;
       st.opening = true;
       if (st.handle) { st.handle.unmount(); st.handle = null; }
       st.open = item;
+      st.openList = list || "";
+      st.decided = false;
       selectRow(item.job_id + "/" + item.psx);
       el.area.hidden = false;
       el.area.innerHTML = areaHead(item) + '<p class="vt-review-dim">' + esc(LINES.loading) + "</p>";
@@ -1662,7 +1677,7 @@
         if (!section) return;
         st.handle = mountReview(section, { jobId: item.job_id, psx: item.psx,
                                            initialsInput: ctx.root.querySelector("#vt-initials"),
-                                           onDecision: function () { load(); }, onClose: closeReview });
+                                           onDecision: function () { st.decided = true; load(); }, onClose: closeReview });
         if (typeof el.area.scrollIntoView === "function") el.area.scrollIntoView({ block: "start" });
       });
     }
@@ -1673,7 +1688,7 @@
       if (target.getAttribute("data-vt") === "review-close") { closeReview(); return; }
       var ref = String(target.getAttribute("data-vt-review-open") || "").split(":");
       var item = (st.lists[ref[0]] || [])[Number(ref[1])];
-      if (item) openReview(item);
+      if (item) openReview(item, ref[0]);
     });
     ctx.q("review-refresh").addEventListener("click", load);
     return load;
