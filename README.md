@@ -1,6 +1,6 @@
 # Atlas control panel
 
-Module folder `voyager_tools`. Last updated: 2026-11-05 (LO)
+Module folder `voyager_tools`. Last updated: 2026-12-24 (LO)
 
 The one window that holds the admin-only settings and tools of the atlas, the Voyager runs, manual edit and the desktop.
 
