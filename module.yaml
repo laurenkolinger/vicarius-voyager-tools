@@ -18,7 +18,7 @@ display_name: "Atlas control panel"
 tags: ["3D", "TCRMP"]
 hidden: false
 hidden_reason: ""
-version: "0.6.0"
+version: "0.7.0"
 description: "The restricted settings and tools of the atlas, the Voyager runs, the manual edit and the desktop: the processing order, the running Voyager 1 batch (flush a transect, move the queue, change the batch Shelf), the camera model per season, the manual edit settings and the Shelf copy setting, the Voyager run switches, the parameter defaults in voyagerparams, rewind and spot redo, clean workbench and clean manual edit run, the manual edit review queue, uploads and timelines, the driver settings (space floors, Shelf folder, video time limit), the GPU ladder, module locks, module details, the desktop appearance, and the settings history."
 author: "Lauren Olinger"
 created: "2026-09-04"
