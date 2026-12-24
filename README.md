@@ -183,7 +183,7 @@ This clone carries no virtual environment of its own, so the first two commands 
 
 ```bash
 cd /mnt/rip/vicarius_drive/vicarius/modules/voyager_tools/github_repo
-/usr/bin/python3 -m unittest discover -s tests -q        # 1,110 tests on 2026-12-24
+/usr/bin/python3 -m unittest discover -s tests -q        # 1,113 tests on 2026-12-24
 /usr/bin/python3 tests/test_house_rules.py
 cd /mnt/rip/vicarius_drive/vicarius_ui_os && .venv/bin/python -m pytest tests/test_voyager_tools_host.py -q
 ```
