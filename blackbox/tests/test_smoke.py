@@ -3,7 +3,8 @@ Module: blackbox/tests/test_smoke.py
 Purpose: Smoke level for the Atlas control panel: health on both routes, the
          page and one read route in admin mode, refusals outside admin mode
          and with a wrong PIN, the lock gate with health still up, and proof
-         that no stand-in (driver, git, deletion, Metashape) was called.
+         that the page, the read route and health call no stand-in (driver,
+         git, deletion, Metashape, registry, storage server).
 Inputs:  the fixtures of conftest.py and expected.json.
 Outputs: pass or fail.
 """
@@ -67,9 +68,9 @@ def test_lock_gate_answers_423_while_health_stays_up(admin, expected, lock_on):
     assert health.json()["locked"] is True
 
 
-def test_no_stand_in_was_called(admin, base_url):
-    admin.get(PROMPTS)
-    admin.get(HEALTH)
-    import httpx
-    calls = httpx.get(f"{base_url}/_testhost/calls", timeout=10).json()["calls"]
-    assert calls == []
+def test_no_stand_in_was_called(admin, stand_in_calls):
+    before = stand_in_calls()
+    assert admin.get("/voyager-tools/").status_code == 200
+    assert admin.get(PROMPTS).status_code == 200
+    assert admin.get(HEALTH).status_code == 200
+    assert stand_in_calls() == before

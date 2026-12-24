@@ -2,7 +2,8 @@
 Module: blackbox/tests/conftest.py
 Purpose: Fixtures for the Atlas control panel kit: the hand derived expected
          values, a plain HTTP session with cookies, the throwaway PIN the
-         host wrote, and a lock switch that always leaves the module unlocked.
+         host wrote, a lock switch that always leaves the module unlocked,
+         and a reader of the host's list of stand-in calls.
 Inputs:  the plugin fixtures base_url, run_dir and fixtures_dir.
 Outputs: pytest fixtures.
 """
@@ -45,3 +46,13 @@ def lock_on(base_url):
     switch(True)
     yield
     switch(False)
+
+
+@pytest.fixture()
+def stand_in_calls(base_url):
+    """A function that reads the seam name of every stand-in call the host has recorded so far, in order."""
+    def read() -> list[str]:
+        answer = httpx.get(f"{base_url}/_testhost/calls", timeout=10)
+        assert answer.status_code == 200
+        return [call["seam"] for call in answer.json()["calls"]]
+    return read

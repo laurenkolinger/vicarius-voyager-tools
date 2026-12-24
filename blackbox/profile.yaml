@@ -3,10 +3,29 @@
 #
 # The panel has no server of its own in normal use: the desktop imports it.
 # The kit starts blackbox/host/testhost.py, which builds the panel's own
-# smoke-test host (standalone_app.create_app) and swaps every outward seam
-# (driver, parameter checkout and its git, deletion, Metashape, processing
-# log, manual edit) for a stand-in that records the call. Nothing real is
-# reached: the driver address is a closed port, the lock file, prompts
+# smoke-test host (standalone_app.create_app) and swaps each seam that
+# reaches outside the run folder for a stand-in:
+#   recorded, fixed answer   deletion (rmtree), Metashape (run_chunk), the
+#                            processing log, the settings history line,
+#                            the driver's nas.yaml (answers an empty file)
+#   recorded, then refused   the registry, the scale backfill tool, the
+#                            manual edit job files, the local and remote
+#                            folder snapshots (the remote one is an SSH
+#                            session to the storage server), the Shelf
+#                            folder rename over SSH, the driver client, the
+#                            parameter checkout's git, and the folder mover
+#                            of the Voyager 1 rewind (shutil.move)
+#   quiet, fixed answer      the parameter checkout (a folder in the run
+#                            folder), the Workbench roots (none), manual
+#                            edit (not mounted), the prompts document (a
+#                            fixture), site names (none)
+# Seven seams stay as built because none reaches outside the run folder on
+# its own: the lock file read, the admin session, the clock, the two reads
+# that go through stand-ins (active jobs, stage layout) and the two manual
+# edit recoveries, which do nothing in a host that does not mount manual
+# edit. The host refuses to start when the panel has a seam on neither
+# list, or when the platform root is not an empty tree. Nothing real is
+# reached: the driver address is a closed port, and the lock file, prompts
 # document and parameter checkout are inside the run folder.
 #   VOYAGER_TOOLS_ADMIN_PIN   made at run time by the host, written to {run}/pin.txt
 #   VICARIUS_LOCKS_PATH       -> {run}/locks.json (the host writes the lock state there)

@@ -3,8 +3,9 @@ info:
   title: Atlas control panel (voyager_tools)
   version: 0.6.0
   description: >-
-    The routes the smoke kit calls. The full panel has more than thirty routes under /voyager-tools/api; every
-    one except health answers 423 while the module is locked and 401 outside admin mode.
+    The routes the kit calls. The full panel has more than thirty routes under /voyager-tools/api; every
+    one except health answers 423 while the module is locked and 401 outside admin mode. On the kit's test host
+    a route that reaches the registry answers 503 with one sentence, because the registry there is a stand-in.
 servers:
 - url: http://127.0.0.1:5105
   description: The smoke-test host. The desktop serves the same routes under /voyager-tools.
@@ -87,3 +88,227 @@ paths:
           content:
             text/html:
               schema: {type: string}
+  /voyager-tools/api/state:
+    get:
+      operationId: get_state
+      summary: Read what the tool list shows beside each tool.
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/order:
+    get:
+      operationId: get_order
+      summary: Read the processing order.
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+    post:
+      operationId: save_order
+      summary: Save a new processing order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/workbench:
+    get:
+      operationId: get_workbench
+      summary: List the Workbench folders with their Shelf comparison.
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/workbench/delete:
+    post:
+      operationId: delete_workbench_folder
+      summary: Delete one identical local copy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/rewind/plan:
+    post:
+      operationId: plan_rewind
+      summary: Dry run of a rewind.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/rewind/apply:
+    post:
+      operationId: apply_rewind
+      summary: Apply a rewind.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/spot-redo:
+    post:
+      operationId: spot_redo
+      summary: Mark a transect for a spot redo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: "Success."
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: "Outside admin mode."
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: "The module is locked."
+          content:
+            application/json:
+              schema: {type: object}
+        '503':
+          description: "The kit's test host only: the registry stand-in refused."
+          content:
+            application/json:
+              schema: {type: object}
