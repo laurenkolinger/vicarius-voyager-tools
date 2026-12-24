@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Atlas control panel (voyager_tools)
+  version: 0.6.0
+  description: >-
+    The routes the smoke kit calls. The full panel has more than thirty routes under /voyager-tools/api; every
+    one except health answers 423 while the module is locked and 401 outside admin mode.
+servers:
+- url: http://127.0.0.1:5105
+  description: The smoke-test host. The desktop serves the same routes under /voyager-tools.
+paths:
+  /api/health:
+    get:
+      operationId: get_health
+      summary: Read the module's health.
+      description: Open to every caller and answers while the module is locked. The same body is served at /voyager-tools/api/health.
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, module, version, commit, contract, locked]
+                properties:
+                  status: {type: string}
+                  module: {type: string}
+                  version: {type: string}
+                  commit: {type: [string, 'null']}
+                  contract: {type: integer}
+                  locked: {type: boolean}
+  /api/admin/unlock:
+    post:
+      operationId: admin_unlock
+      summary: Enter admin mode with the PIN.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pin: {type: string}
+      responses:
+        '200':
+          description: Admin mode is on for this session.
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: Wrong PIN.
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/api/prompts:
+    get:
+      operationId: get_prompts
+      summary: Read the prompts document, rendered to HTML.
+      responses:
+        '200':
+          description: Success.
+          content:
+            application/json:
+              schema: {type: object}
+        '401':
+          description: Outside admin mode.
+          content:
+            application/json:
+              schema: {type: object}
+        '423':
+          description: The module is locked.
+          content:
+            application/json:
+              schema: {type: object}
+  /voyager-tools/:
+    get:
+      operationId: get_page
+      summary: The panel page.
+      responses:
+        '200':
+          description: The page, in admin mode.
+          content:
+            text/html:
+              schema: {type: string}
+        '423':
+          description: The lock page.
+          content:
+            text/html:
+              schema: {type: string}

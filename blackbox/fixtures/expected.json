@@ -1,0 +1,11 @@
+{
+  "module": "voyager_tools",
+  "health_keys": ["commit", "contract", "locked", "module", "status", "version"],
+  "health_status": "ok",
+  "prompts_title": "Kit guide",
+  "prompts_list_items": 2,
+  "wrong_pin_error": "Wrong PIN",
+  "unauthorised_body": {"error": "locked", "need_unlock": true},
+  "lock_message": "Under development. Please come back later. Email Lauren for questions.",
+  "lock_status": 423
+}

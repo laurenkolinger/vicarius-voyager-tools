@@ -1,0 +1,58 @@
+# Black-box profile for the Atlas control panel (voyager_tools). Read by the
+# vicarius-blackbox-api launcher (skill reference.md).
+#
+# The panel has no server of its own in normal use: the desktop imports it.
+# The kit starts blackbox/host/testhost.py, which builds the panel's own
+# smoke-test host (standalone_app.create_app) and swaps every outward seam
+# (driver, parameter checkout and its git, deletion, Metashape, processing
+# log, manual edit) for a stand-in that records the call. Nothing real is
+# reached: the driver address is a closed port, the lock file, prompts
+# document and parameter checkout are inside the run folder.
+#   VOYAGER_TOOLS_ADMIN_PIN   made at run time by the host, written to {run}/pin.txt
+#   VICARIUS_LOCKS_PATH       -> {run}/locks.json (the host writes the lock state there)
+#   VICARIUS_ROOT             -> {run}/root (an empty platform tree)
+#   VOX_DRIVER_URL            a closed port, so a driver call fails at once
+# The user site-packages folder holds Flask on this machine; the launcher
+# gives the instance its own home, so it is added to PYTHONPATH here.
+module: voyager_tools
+spec: blackbox/openapi.yaml
+tests: blackbox/tests
+fixtures: blackbox/fixtures
+
+start:
+  python: /usr/bin/python3
+  command: ["{python}", "-B", "blackbox/host/testhost.py", "{port}"]
+  cwd: "{src}"
+  env:
+    VICARIUS_ROOT: "{run}/root"
+    VICARIUS_LOCKS_PATH: "{run}/locks.json"
+    VOX_DRIVER_URL: "http://127.0.0.1:9"
+    BB_PIN_FILE: "{run}/pin.txt"
+    BB_PROMPTS_DOC: "{run}/fixtures/prompts.md"
+    BB_PARAMS_CHECKOUT: "{run}/params_checkout"
+    PYTHONPATH: "/home/bizon/.local/lib/python3.12/site-packages"
+  ready: {path: /api/health, timeout_s: 60}
+
+root_skeleton: []
+
+setup:
+  - "{run}/root"
+  - "{run}/params_checkout"
+
+expose:
+  BB_LOCKS_FILE: "{run}/locks.json"
+  BB_PIN_FILE: "{run}/pin.txt"
+
+production:
+  guard:
+    - {path: /mnt/rip/vicarius_drive/vicarius/_METADATA/module_locks.json, depth: 0}
+    - {path: /mnt/rip/vicarius_drive/vicarius/modules/voyagerparams/github_repo, depth: 1}
+  forbidden_roots:
+    - /mnt/rip
+    - /mnt/tear
+  readonly_allow:
+    - /usr
+    - /home/bizon/.local/lib/python3.12/site-packages
+  report_dir: /mnt/rip/vicarius_drive/.superpowers/sdd/blackbox/voyager_tools
+
+limits: {max_concurrent: 2, slot_wait_s: 300, test_timeout_s: 300}
