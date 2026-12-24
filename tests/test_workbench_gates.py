@@ -29,7 +29,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from voyagertools import workbench_gates as wg  # noqa: E402
 
-HOST = "10.0.0.5"
+HOST = "192.0.2.5"  # a documentation address (RFC 5737), never a real host
 BATCH = "batch_20261001-024859"
 RUNNING = "batch_20261016-225420"
 SHELF = "/volume6/Archive8_12TB/driver_deposits/run1/BPT_T1_3D"
@@ -410,7 +410,7 @@ class Footage(Base):
         self.assertFailsAt(self.verdict(), "footage")
 
     def test_other_host(self):
-        self.w.rows[0]["video_location"] = f"10.9.9.9:{VIDEO_DIR}"
+        self.w.rows[0]["video_location"] = f"198.51.100.9:{VIDEO_DIR}"
         self.assertFailsAt(self.verdict(), "footage", "not on the NAS archive")
 
     def test_no_video_named(self):
