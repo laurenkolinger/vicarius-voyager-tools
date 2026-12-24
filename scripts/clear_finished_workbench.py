@@ -13,6 +13,9 @@ Purpose: Clear finished Voyager 1 transect folders from the Workbench (the
          model inside the folder goes with it; the Shelf holds the edited one.
          The checks live in voyagertools/workbench_gates.py, shared with the
          Atlas control panel; this file is the command line over them.
+         Removal is switched off (CLEARING_ENABLED is False): VICARIUS is
+         run from its window, and no pane clears behind these checks yet,
+         so this command line only checks and --yes is refused.
 Inputs:  one or more batch ids (batch_YYYYMMDD-HHMMSS) or transect folder
          paths; --yes and --initials to remove; --fresh-checksum to reread
          every frame on both sides. Reads the driver's config/nas.yaml and
@@ -60,15 +63,24 @@ def report(verdict: dict) -> None:
             print(f"  [{'ok' if check['passed'] else 'NO'}] {check['label']}: {check['sentence']}")
 
 
+# Removal from this command line stays off until a pane of the Atlas control panel clears behind
+# the same checks; the clear path keeps its tests, which switch this on for themselves.
+CLEARING_ENABLED = False
+REMOVAL_OFF = ("--yes is switched off: this command line only checks, and nothing here removes a folder. "
+               "A folder is cleared from the Atlas control panel once its pane uses these checks.")
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    """The command line: targets, --yes, --initials, --fresh-checksum."""
+    """The command line: targets, --yes (refused while CLEARING_ENABLED is False), --initials, --fresh-checksum."""
     p = argparse.ArgumentParser(description=__doc__.split("Inputs:")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("targets", nargs="+", help="batch ids (batch_YYYYMMDD-HHMMSS) or transect folder paths")
-    p.add_argument("--yes", action="store_true", help="remove every folder that passes; without it nothing is removed")
+    p.add_argument("--yes", action="store_true", help="remove every folder that passes (switched off); without it nothing is removed")
     p.add_argument("--initials", default="", help="two to four capital letters, required with --yes")
     p.add_argument("--fresh-checksum", action="store_true", help="also reread every frame on both sides (hours per batch)")
     args = p.parse_args(argv)
     args.initials = args.initials.strip().upper()
+    if args.yes and not CLEARING_ENABLED:
+        p.error(REMOVAL_OFF)
     if args.yes and not wg.INITIALS.match(args.initials):
         p.error("--yes needs --initials, two to four letters")
     return args

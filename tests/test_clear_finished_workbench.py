@@ -19,6 +19,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -71,10 +72,43 @@ def wg_stamp() -> int:
     return int(FRAME_STAMP)
 
 
-class Cli(unittest.TestCase):
+class RemovalSwitchedOff(unittest.TestCase):
+    """The script as shipped only checks: --yes is refused before anything is read or removed."""
+
     def setUp(self):
         self.w = World()
         self.addCleanup(self.w.close)
+
+    def test_removal_is_off_as_shipped(self):
+        self.assertIs(script.CLEARING_ENABLED, False)
+
+    def test_yes_is_refused_with_a_sentence_and_nothing_is_removed(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            script.parse_args([self.w.folder, "--yes", "--initials", "LO"])
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("switched off", err.getvalue())
+        self.assertTrue(os.path.isdir(self.w.folder))
+        self.assertEqual(self.w.log, [])
+
+    def test_the_dry_run_still_answers(self):
+        args = script.parse_args([self.w.folder])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = script.run(args, self.w.deps)
+        self.assertEqual(code, 0)
+        self.assertIn("Dry run: nothing was removed.", out.getvalue())
+        self.assertTrue(os.path.isdir(self.w.folder))
+
+
+class Cli(unittest.TestCase):
+    """The command line with removal switched on, so the clear path keeps its tests for the day it is."""
+
+    def setUp(self):
+        self.w = World()
+        self.addCleanup(self.w.close)
+        switch = mock.patch.object(script, "CLEARING_ENABLED", True)
+        switch.start()
+        self.addCleanup(switch.stop)
 
     def run_cli(self, argv, deps=None):
         args = script.parse_args(argv)
