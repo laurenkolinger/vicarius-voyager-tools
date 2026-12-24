@@ -129,6 +129,11 @@ def create_app(admin_pin: str | None = None) -> Flask:
         """The page lives under the blueprint prefix."""
         return redirect(views.URL_PREFIX, code=302)
 
+    @app.route("/api/health")
+    def health_alias():
+        """The same health answer as the blueprint route, at the path every module serves."""
+        return views.api_health()
+
     @app.route("/api/admin/status")
     def admin_status_route():
         """Whether this session is in admin mode, and for how long; never renews."""

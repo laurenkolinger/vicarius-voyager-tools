@@ -243,10 +243,12 @@ class ToolsCase(unittest.TestCase):
             sess["admin_unlocked"] = True
 
     def routes(self):
-        """(rule, method) for every blueprint route except the static files."""
+        """(rule, method) for every blueprint route except the static files and the health route (open by design)."""
         out = []
         for rule in self.app.url_map.iter_rules():
             if not rule.endpoint.startswith("voyager_tools.") or rule.endpoint.endswith(".static"):
+                continue
+            if rule.endpoint == "voyager_tools.api_health":
                 continue
             for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
                 out.append((rule.rule, method))

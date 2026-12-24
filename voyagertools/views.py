@@ -57,6 +57,7 @@ from flask import Blueprint, current_app, g, jsonify, render_template, request, 
 from . import camera_tool, clean_manual_edit, clean_voyager2_stage, clean_workbench, driver_client, order_tool, rewind
 from . import v1runs
 from . import rewind_voyager2
+from . import health as health_mod
 from . import paramsstore as ps
 
 # --- constants ---------------------------------------------------------------
@@ -667,6 +668,23 @@ def _phase(value) -> str:
     if phase not in ps.PHASES:
         raise RequestError(f"phase must be one of {', '.join(ps.PHASES)}.")
     return phase
+
+
+# --- health ----------------------------------------------------------------------------
+
+@voyager_tools_bp.route("/api/health", methods=["GET"])
+def api_health():
+    """Health: status, module, version, commit, contract and lock state.
+
+    Open by design: no admin check and no lock gate, so a monitor can see
+    that the module is up while it is locked. It reads module.yaml and .git
+    only; no driver, data folder, card or model is touched.
+    """
+    try:
+        body = health_mod.build_health(deps.is_locked())
+    except health_mod.HealthError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), HTTP_SERVER_ERROR
+    return jsonify(body)
 
 
 # --- page and fragment ---------------------------------------------------------------
