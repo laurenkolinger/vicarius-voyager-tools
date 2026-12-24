@@ -281,7 +281,7 @@ class ReadTests(_StoreCase):
         self.assertTrue(by_default.text.startswith("# params_version: 1.0.0\n"))
 
     def test_load_draft_status(self):
-        draft = self.store.load("voyager2", "default")
+        draft = self.store.load("voyager2", "v0.1.0")
         self.assertEqual(draft.status, "draft")
         self.assertEqual(self.store.load("voyager1", "default").status, "")
 
@@ -1138,7 +1138,7 @@ class RealCheckoutTests(unittest.TestCase):
     def test_seed_layout(self):
         root = self.tmp / "checkout"
         self.assertEqual(self.store.default_version("voyager1"), "v1.0.0")
-        self.assertEqual(self.store.default_version("voyager2"), "v0.1.0")
+        self.assertEqual(self.store.default_version("voyager2"), "v1.1.0")
         for rel in ("voyager1/branches/.gitkeep", "voyager1/custom/.gitkeep", "voyager2/branches/.gitkeep",
                     "voyager2/custom/.gitkeep", "README.md", "CHANGELOG.md", "module.yaml", "CLAUDE.md", "CONTEXT.md"):
             self.assertTrue((root / rel).exists(), rel)
@@ -1160,7 +1160,7 @@ class RealCheckoutTests(unittest.TestCase):
         self.assertIn("# 3D_phase_1 v1.0.0 analysis parameters.", seeded.text)
 
     def test_voyager2_draft_carries_no_secret(self):
-        draft = self.store.load("voyager2", "default")
+        draft = self.store.load("voyager2", "v0.1.0")
         self.assertEqual(draft.status, "draft")
         self.assertEqual(draft.values["processing"]["final_exports"]["sketchfab"]["token"], "")
         self.assertNotIn("152b6186", draft.text)
