@@ -2,7 +2,9 @@
 Module: tests/test_health.py
 Purpose: The health route answers the contract shape with no admin session,
          while the module is locked, and says plainly when module.yaml cannot
-         be read; the commit is read from .git without running git.
+         be read; the commit is read from .git without running git; a
+         module.yaml, HEAD, branch file or packed-refs that is not UTF-8 text
+         gives "unknown" or null, never a server error.
 Inputs:  temporary folders only.
 Outputs: unittest results.
 """
@@ -26,6 +28,9 @@ from voyagertools import health, views  # noqa: E402
 HEALTH_PATH = "/voyager-tools/api/health"
 KEYS = {"status", "module", "version", "commit", "contract", "locked"}
 FULL = "0123456789abcdef0123456789abcdef01234567"
+# Bytes no UTF-8 decoder accepts: a lone continuation byte, an overlong
+# start byte and a truncated multi-byte sequence.
+NOT_UTF8 = b"\x80\xc0\xff\xfe name: \xe2\x28\xa1\n"
 
 
 class HealthRoute(unittest.TestCase):
@@ -82,6 +87,52 @@ class HealthRoute(unittest.TestCase):
         self.assertEqual(health.MODULE_DIR, original)
 
 
+class NotUtf8Route(unittest.TestCase):
+    """The route answers 200 when module.yaml or .git/HEAD holds bytes that are not UTF-8 text."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="vt_health_bytes_"))
+        self._locked = views.deps.is_locked
+        views.deps.is_locked = lambda: False
+        self._build = health.build_health
+        health.build_health = lambda locked, module_dir=self.tmp: self._build(locked, module_dir)
+        app = Flask(__name__)
+        app.secret_key = "test"
+        app.register_blueprint(views.voyager_tools_bp)
+        self.client = app.test_client()
+
+    def tearDown(self):
+        health.build_health = self._build
+        views.deps.is_locked = self._locked
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_module_yaml_that_is_not_utf8_answers_unknown_not_500(self):
+        (self.tmp / "module.yaml").write_bytes(NOT_UTF8)
+        r = self.client.get(HEALTH_PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), {"status": "ok", "module": "unknown", "version": "unknown",
+                                        "commit": None, "contract": None, "locked": False})
+
+    def test_git_head_that_is_not_utf8_answers_a_null_commit_not_500(self):
+        (self.tmp / "module.yaml").write_text('name: "voyager_tools"\nversion: "9.9.9"\ncontract: 2\n', encoding="utf-8")
+        (self.tmp / ".git").mkdir()
+        (self.tmp / ".git" / "HEAD").write_bytes(NOT_UTF8)
+        r = self.client.get(HEALTH_PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), {"status": "ok", "module": "voyager_tools", "version": "9.9.9",
+                                        "commit": None, "contract": 2, "locked": False})
+
+    def test_both_files_not_utf8_still_answer_every_key(self):
+        (self.tmp / "module.yaml").write_bytes(NOT_UTF8)
+        (self.tmp / ".git").mkdir()
+        (self.tmp / ".git" / "HEAD").write_bytes(NOT_UTF8)
+        r = self.client.get(HEALTH_PATH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(set(r.get_json()), KEYS)
+        self.assertEqual(r.get_json()["version"], "unknown")
+        self.assertIsNone(r.get_json()["commit"])
+
+
 class CommitReader(unittest.TestCase):
     """read_commit never runs git."""
 
@@ -119,6 +170,25 @@ class CommitReader(unittest.TestCase):
         (self.tmp / "outside").write_text(FULL, encoding="utf-8")
         (self.tmp / ".git" / "HEAD").write_text("ref: ../outside\n", encoding="utf-8")
         self.assertIsNone(health.read_commit(self.tmp))
+
+    def test_a_head_branch_file_or_packed_refs_that_is_not_utf8_gives_none(self):
+        git = self.tmp / ".git"
+        (git / "refs" / "heads").mkdir(parents=True)
+        (git / "HEAD").write_bytes(NOT_UTF8)
+        self.assertIsNone(health.read_commit(self.tmp))
+        (git / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (git / "refs" / "heads" / "main").write_bytes(NOT_UTF8)
+        self.assertIsNone(health.read_commit(self.tmp))
+        (git / "refs" / "heads" / "main").unlink()
+        (git / "packed-refs").write_bytes(NOT_UTF8 + f"{FULL} refs/heads/main\n".encode())
+        self.assertIsNone(health.read_commit(self.tmp))
+
+    def test_module_yaml_that_is_not_utf8_reads_as_unknown(self):
+        (self.tmp / "module.yaml").write_bytes(NOT_UTF8)
+        self.assertIsNone(health.read_contract(self.tmp))
+        self.assertEqual(health.build_health(True, self.tmp),
+                         {"status": "ok", "module": health.UNKNOWN, "version": health.UNKNOWN,
+                          "commit": None, "contract": None, "locked": True})
 
     def test_unreadable_yaml_raises_health_error(self):
         (self.tmp / "module.yaml").write_text(": : [", encoding="utf-8")
