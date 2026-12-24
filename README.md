@@ -4,7 +4,7 @@ Module folder `voyager_tools`. Last updated: 2026-11-05 (LO)
 
 The one window that holds the admin-only settings and tools of the atlas, the Voyager runs, manual edit and the desktop.
 
-- Tags: 3D, TCRMP | Version: 0.5.0 | Status: active | Owner: Lauren Olinger
+- Tags: 3D, TCRMP | Version: 0.6.0 | Status: active | Owner: Lauren Olinger
 - Repo: `laurenkolinger/vicarius-voyager-tools` | Related studies: none (an administrative tool, not scoped to one study)
 
 ## What it does and why it exists
@@ -140,6 +140,7 @@ Every save commits and, when the checkout has a remote, pushes to `laurenkolinge
 | GET /voyager-tools/fragment?tool=panel | | the panel for the atlas's Control panel tab (mount `VoyagerTools.mountPanel`); no tool is the desktop window; another tool is a 400 |
 | GET /voyager-tools/fragment?tool=review&job=&psx= | | one transect's review content (mount `VoyagerTools.mountReview`, opts `{jobId, psx}`) for the atlas's review sidecar and the Review queue; 400 malformed, 404 unknown project or transect, 500 a job file that cannot be read, 503 without the manual edit module |
 | GET /voyager-tools/api/review/queue | | `{items, stopped_restarts, marked_for_upload, unmatched, read_at}`; first marks every start over a desktop restart stranded as stopped (the manual edit module's recovery, only where that module is mounted); 500 naming the project when a job file cannot be read |
+| GET /voyager-tools/api/health | | module, version, commit, contract and lock state; open to every caller, answers while locked (the standalone host also serves it at /api/health) |
 | GET /voyager-tools/api/state | | order lock, unfinished manual edit projects, default versions, Workbench roots |
 | GET /voyager-tools/api/timelines?job=&state=&editor=&since= | | summary, projects and transect rows newest first (the filters narrow the rows only); 400 for a filter that does not parse, 503 `not_mounted` without the manual edit module |
 | GET /voyager-tools/api/timelines/detail?job=&psx= | | the registry status spells of every readable id of the transect and its notes, inside the project's window; 400 malformed, 404 unknown project or transect |
@@ -181,10 +182,12 @@ This clone carries no virtual environment of its own, so the first two commands 
 
 ```bash
 cd /mnt/rip/vicarius_drive/vicarius/modules/voyager_tools/github_repo
-/usr/bin/python3 -m unittest discover -s tests -q        # 775 tests on 2026-10-30
+/usr/bin/python3 -m unittest discover -s tests -q        # 934 tests on 2026-12-24
 /usr/bin/python3 tests/test_house_rules.py
 cd /mnt/rip/vicarius_drive/vicarius_ui_os && .venv/bin/python -m pytest tests/test_voyager_tools_host.py -q
 ```
+
+The black-box kit in `blackbox/` starts a throwaway host (`blackbox/host/testhost.py`) that replaces the driver, the parameter checkout's git, deletion, Metashape, the processing log and manual edit with recorders, then runs five smoke tests over HTTP (health on both routes, the page and one read route in admin mode, refusals outside admin mode, the lock gate with health still up, and an empty call list). Run it with the launcher of the `vicarius-blackbox-api` skill: `blackbox.py run --repo <this clone> --level smoke`.
 
 No test touches the live registry (every test sets `VICARIUS_3D_REGISTRY_ROOT` to a temporary root and reloads the library), the NAS, git, Metashape or a live process; the chunk script runs in `--fake` mode and the parameter store takes a fake git runner.
 

@@ -18,10 +18,12 @@ display_name: "Atlas control panel"
 tags: ["3D", "TCRMP"]
 hidden: false
 hidden_reason: ""
-version: "0.5.0"
+version: "0.6.0"
 description: "The restricted settings and tools of the atlas, the Voyager runs, the manual edit and the desktop: the processing order, the running Voyager 1 batch (flush a transect, move the queue, change the batch Shelf), the camera model per season, the manual edit settings and the Shelf copy setting, the Voyager run switches, the parameter defaults in voyagerparams, rewind and spot redo, clean workbench and clean manual edit run, the manual edit review queue, uploads and timelines, the driver settings (space floors, Shelf folder, video time limit), the GPU ladder, module locks, module details, the desktop appearance, and the settings history."
 author: "Lauren Olinger"
 created: "2026-09-04"
+
+contract: 2
 
 # A tool page, not a processing stage: it produces no datasets and mints no runs.
 type: "tool"
@@ -45,10 +47,54 @@ inputs: []
 outputs: []
 
 runtime:
+  env:
+    kind: "core"
   python_version: ">=3.10"
   gpu_required: false
   dependencies: "requirements.txt"
   estimated_time: "interactive"
+
+# Outside programs, other modules and the graphics card this module needs.
+# git commits and pushes the voyagerparams checkout; Metashape runs only
+# through the rewind tool. The desktop imports this code, so the Python is the
+# desktop's own.
+needs:
+  modules: ["manual_edit", "driver", "voyagerparams", "reef_point_seg"]
+  programs:
+    - name: "git"
+      probe: "git --version"
+    - name: "metashape"
+      probe: "test -x /home/bizon/applications/metashape-pro_2_2_2_amd64/metashape-pro/metashape"
+  credentials: []
+  gpu: "none"
+
+# Folders and files outside this clone that are read today through an
+# environment variable; the defaults are today's paths.
+locations:
+  platform_root:
+    env: "VICARIUS_ROOT"
+    default: "/mnt/rip/vicarius_drive/vicarius"
+    kind: "data"
+    purpose: "The platform tree: the registry library, the voyagerparams checkout, the driver and manual edit clones, and the processing log."
+  module_locks:
+    env: "VICARIUS_LOCKS_PATH"
+    default: "/mnt/rip/vicarius_drive/vicarius/_METADATA/module_locks.json"
+    kind: "state"
+    purpose: "The file that says whether this module is locked; read only."
+  metashape_binary:
+    env: "METASHAPE_PATH"
+    default: "/home/bizon/applications/metashape-pro_2_2_2_amd64/metashape-pro/metashape"
+    kind: "config"
+    purpose: "The Metashape program the rewind tool runs to drop a chunk."
+
+# The smoke-test host's port; the platform never starts it.
+ports:
+  - port: 5105
+    role: "test"
+
+checks:
+  quick: "/usr/bin/python3 -B -m unittest discover -s tests -q"
+  full: "/usr/bin/python3 -B -m unittest discover -s tests -q && /usr/bin/python3 -B tests/test_house_rules.py"
 
 notes: |
   voyagertools/views.py is the blueprint (page, fragment with ?tool=panel
