@@ -80,7 +80,8 @@ GIT_TIMEOUT_S = 120
 
 SCHEMA_TYPES = ("integer", "number", "boolean", "string", "list")
 SCHEMA_ENTRY_FIELDS = ("path", "type", "default", "label", "tooltip", "section", "min", "max",
-                       "min_exclusive", "max_exclusive", "choices", "unit", "hidden", "form_field", "nonempty")
+                       "min_exclusive", "max_exclusive", "choices", "unit", "hidden", "form_field", "nonempty",
+                       "readonly")
 
 AST = timezone(timedelta(hours=-4))
 

@@ -110,6 +110,25 @@ process.stdout.write(JSON.stringify(input.values.map((v) => context.window.Voyag
 """
 
 
+LINE_HARNESS = HARNESS.split("const out =")[0] + r"""
+const tools = context.window.VoyagerTools;
+process.stdout.write(JSON.stringify(input.values.map((v) => {
+  const kept = typeof v === "string" ? v.replace(tools.trailingBreaks, "") : v;
+  return [kept, tools.lineProblem("voyager2.flyover.blender", kept)];
+})));
+"""
+
+
+def line_problems(values: list) -> list:
+    """For each value, [what readEditor keeps after dropping trailing line breaks, lineProblem's sentence]."""
+    payload = json.dumps({"js": str(JS_PATH), "values": values})
+    done = subprocess.run([shutil.which("node"), "-e", LINE_HARNESS], input=payload, capture_output=True,
+                          text=True, timeout=NODE_TIMEOUT_S)
+    if done.returncode != 0:
+        raise AssertionError(f"node failed: {done.stderr}")
+    return json.loads(done.stdout)
+
+
 def text_rows(values: list) -> list:
     """What textRows returns for each of `values`, run in node."""
     payload = json.dumps({"js": str(JS_PATH), "values": values})
@@ -123,30 +142,89 @@ def text_rows(values: list) -> list:
 @unittest.skipUnless(shutil.which("node"), "node is not installed on this box")
 class TextRowsTests(unittest.TestCase):
     """textRows: a text value of more than 40 characters gets a full-width box
-    of one row per 90 characters, at most 6, so a program path or the
-    Sketchfab description reads whole; shorter text keeps the one-line field."""
+    that starts at one row per 50 characters, at most 20, and then grows to
+    its content's height; shorter text keeps the one-line field."""
 
     def test_short_text_keeps_the_one_line_field(self):
         self.assertEqual(text_rows(["", "model", "x" * 40, None]), [0, 0, 0, 0])
 
-    def test_a_program_path_gets_one_full_width_row(self):
+    def test_a_program_path_starts_at_one_or_two_full_width_rows(self):
         path = "/opt/conda/envs/vicarius-vanguard/bin/python-with-a-longer-name"
-        self.assertEqual(text_rows(["x" * 41, path]), [1, 1])
+        self.assertEqual(text_rows(["x" * 41, "x" * 50, path]), [1, 1, 2])
 
-    def test_the_sketchfab_description_gets_one_row_per_90_characters(self):
-        self.assertEqual(text_rows(["x" * 90, "x" * 91, "x" * 430]), [1, 2, 5])
+    def test_the_sketchfab_description_starts_at_one_row_per_50_characters(self):
+        self.assertEqual(text_rows(["x" * 50, "x" * 51, "x" * 464]), [1, 2, 10])
 
-    def test_very_long_text_stops_at_six_rows(self):
-        self.assertEqual(text_rows(["x" * 100_000]), [6])
+    def test_very_long_text_starts_at_twenty_rows(self):
+        self.assertEqual(text_rows(["x" * 100_000]), [20])
+
+    def test_every_text_box_grows_to_its_content(self):
+        js = JS_PATH.read_text(encoding="utf-8")
+        render = js[js.index("function renderEditor("):js.index("function readEditor(")]
+        self.assertIn('qa(pmEditor, "textarea[data-vt-type]").forEach(fitTextBox);', render)
+        self.assertIn("box.scrollHeight + TEXT_BOX_BORDER_PX", render)
+        self.assertIn('["input", "focusin"]', render)
 
     def test_a_number_counts_by_its_digits(self):
         self.assertEqual(text_rows([12345]), [0])
 
     def test_the_asset_version_moved_with_the_text_box(self):
+        self.assertGreaterEqual(self._stamp(), "20261225a")
+
+    def test_the_asset_version_moved_with_the_one_line_check(self):
+        self.assertGreaterEqual(self._stamp(), "20261225b")
+
+    def _stamp(self) -> str:
         views_text = (CLONE / "voyagertools" / "views.py").read_text(encoding="utf-8")
         stamp = re.search(r'^ASSET_VERSION = "(\d{8}[a-z])"$', views_text, re.MULTILINE)
         self.assertIsNotNone(stamp)
-        self.assertGreaterEqual(stamp.group(1), "20261225a")
+        return stamp.group(1)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed on this box")
+class OneLineTests(unittest.TestCase):
+    """readEditor keeps a text value to one line: a trailing line break from a
+    paste is dropped, any other line break or control character is refused
+    with a sentence naming the setting, and ordinary text passes untouched."""
+
+    def test_a_trailing_line_break_from_a_paste_is_dropped(self):
+        self.assertEqual(line_problems(["/snap/bin/blender\n", "/snap/bin/blender\r\n"]),
+                         [["/snap/bin/blender", ""], ["/snap/bin/blender", ""]])
+
+    def test_an_inner_break_or_control_character_is_refused(self):
+        for value in ["a\nb", "a\rb", "a\tb", "a\u0000b", "a\u001bb", "a\u2028b", "a\u0085b"]:
+            with self.subTest(repr(value)):
+                kept, problem = line_problems([value])[0]
+                self.assertEqual(kept, value)
+                self.assertTrue(problem.startswith("voyager2.flyover.blender: one line only"), problem)
+
+    def test_awkward_but_plain_text_passes(self):
+        values = ['a "quote"', "key: value", "- dash", "!!python/object", "x" * 10_000, ""]
+        self.assertEqual(line_problems(values), [[v, ""] for v in values])
+
+    def test_read_editor_applies_the_check_to_text_and_skips_a_read_only_key(self):
+        js = JS_PATH.read_text(encoding="utf-8")
+        read = js[js.index("function readEditor("):js.index("function renderDiff(")]
+        self.assertIn("if (input.disabled) return;", read)
+        self.assertIn("lineProblem(path, value)", read)
+        self.assertIn("input.value.replace(TRAILING_BREAKS_RE", read)
+
+
+class ReadOnlyKeyTests(unittest.TestCase):
+    """Publish to Sketchfab shows the file's value in a tick box that cannot be
+    changed, with no pointer, because Voyager 2 ignores the key."""
+
+    def test_the_schema_marks_sketchfab_enabled_read_only(self):
+        keys = {entry["path"]: entry for entry in ps.load_schema("voyager2")["keys"]}
+        self.assertIs(keys["voyager2.sketchfab.enabled"].get("readonly"), True)
+        self.assertEqual([path for path, entry in keys.items() if entry.get("readonly")],
+                         ["voyager2.sketchfab.enabled"])
+
+    def test_a_read_only_tick_box_is_disabled_and_shows_no_pointer(self):
+        js = JS_PATH.read_text(encoding="utf-8")
+        self.assertIn('var fixed = key.readonly ? " disabled" : "";', js)
+        css = (CLONE / "static" / "voyager_tools.css").read_text(encoding="utf-8")
+        self.assertIn(".voyager-tools .vt-editor .opt.is-readonly { cursor: default;", css)
 
 
 if __name__ == "__main__":

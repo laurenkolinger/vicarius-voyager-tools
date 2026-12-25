@@ -1378,7 +1378,10 @@
     function controlHtml(key, value, id) {
       var attrs = ' id="' + id + '" data-vt-key="' + esc(key.path) + '" data-vt-type="' + esc(key.type) + '"';
       if (key.type === "boolean") {
-        return '<label class="opt"><input type="checkbox"' + attrs + (value ? " checked" : "") + ' /> <span>' + esc(key.label) + "</span></label>";
+        // A read-only key shows the file's value in a tick box that cannot be
+        // changed, so the editor never offers a setting Voyager 2 ignores.
+        var fixed = key.readonly ? " disabled" : "";
+        return '<label class="opt' + (key.readonly ? " is-readonly" : "") + '"><input type="checkbox"' + attrs + (value ? " checked" : "") + fixed + ' /> <span>' + esc(key.label) + "</span></label>";
       }
       if (key.choices) {
         return '<select class="vt-field"' + attrs + ">" + key.choices.map(function (c) {
@@ -1420,7 +1423,24 @@
               "<dd>" + controlHtml(key, getPath(values, key.path), id) + "</dd></div>";
           }).join("") + "</dl></fieldset>";
       }).join("");
+      qa(pmEditor, "textarea[data-vt-type]").forEach(fitTextBox);
     }
+
+    // fitTextBox(box): grow a text box to the height of its whole content,
+    // so a long value reads in full at every window width. A box not laid
+    // out yet (its tab hidden) keeps its starting rows until it is focused.
+    function fitTextBox(box) {
+      if (box.getAttribute("data-vt-type") !== "string") return;
+      box.style.height = "";
+      if (!box.scrollHeight) return;
+      box.style.height = box.scrollHeight + TEXT_BOX_BORDER_PX + "px";
+    }
+    ["input", "focusin"].forEach(function (name) {
+      pmEditor.addEventListener(name, function (event) {
+        var box = event.target;
+        if (box && box.tagName === "TEXTAREA" && box.hasAttribute("data-vt-key")) fitTextBox(box);
+      });
+    });
 
     function readEditor() {
       var values = JSON.parse(JSON.stringify((state.params && state.params.loaded && state.params.loaded.values) || {}));
@@ -1429,6 +1449,7 @@
         var path = input.getAttribute("data-vt-key");
         var type = input.getAttribute("data-vt-type");
         var value;
+        if (input.disabled) return;  // a read-only key keeps the loaded value
         if (type === "boolean") value = !!input.checked;
         else if (type === "integer" || type === "number") {
           // A blank number keeps whatever the loaded file holds for the key
@@ -1438,7 +1459,11 @@
           if (!isFinite(value) || (type === "integer" && !Number.isInteger(value))) { problems.push(path + ": not a " + type); return; }
         } else if (type === "list") {
           try { value = JSON.parse(input.value || "[]"); } catch (e) { problems.push(path + ": the list must be JSON, for example [\"a\", \"b\"]"); return; }
-        } else value = input.value;
+        } else {
+          value = input.value.replace(TRAILING_BREAKS_RE, "");
+          var lineFault = lineProblem(path, value);
+          if (lineFault) { problems.push(lineFault); return; }
+        }
         setPath(values, path, value);
       });
       return { values: values, problems: problems };
@@ -1608,16 +1633,29 @@
   }
 
   // textRows(value): 0 when a text value fits the one-line field, else the
-  // rows of the full-width box that shows it whole (one per TEXT_ROW_CHARS
-  // characters, at most MAX_TEXT_ROWS), so a program path or a description
-  // reads in full instead of clipped.
+  // starting rows of the full-width box (one per TEXT_ROW_CHARS characters,
+  // the narrowest window's line, at most MAX_TEXT_ROWS); fitTextBox then
+  // sets the box to its content's real height, so the value reads whole.
   var LONG_TEXT_CHARS = 40;
-  var TEXT_ROW_CHARS = 90;
-  var MAX_TEXT_ROWS = 6;
+  var TEXT_ROW_CHARS = 50;
+  var MAX_TEXT_ROWS = 20;
+  var TEXT_BOX_BORDER_PX = 2;  // top and bottom border of .vt-field, outside scrollHeight
   function textRows(value) {
     var length = value === undefined || value === null ? 0 : String(value).length;
     if (length <= LONG_TEXT_CHARS) return 0;
     return Math.min(MAX_TEXT_ROWS, Math.ceil(length / TEXT_ROW_CHARS));
+  }
+
+  // lineProblem(path, value): "" when a text value is one line of plain
+  // text, else the sentence the editor shows. The store refuses the same
+  // characters: a line break, a tab, any other control character, and
+  // YAML's own line separators. A trailing line break, the usual remnant of
+  // a paste, is dropped by readEditor before this check.
+  var CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+  var TRAILING_BREAKS_RE = /[\r\n]+$/;
+  function lineProblem(path, value) {
+    if (typeof value !== "string" || !CONTROL_CHARS_RE.test(value)) return "";
+    return path + ": one line only; remove the line break, tab or other control character";
   }
 
   // The schema keys the editor shows for a loaded file: only those the file
@@ -1716,7 +1754,7 @@
   var pending = (window.VoyagerTools && window.VoyagerTools._pendingPanes) || [];
   window.VoyagerTools = Object.assign(window.VoyagerTools || {}, {
     mount: mount, mountPanel: mountPanel, registerPane: registerPane, scopeCss: scopeCss, editorKeys: editorKeys,
-    textRows: textRows, _pendingPanes: []
+    textRows: textRows, lineProblem: lineProblem, trailingBreaks: TRAILING_BREAKS_RE, _pendingPanes: []
   });
   pending.forEach(function (entry) { registerPane(entry[0], entry[1]); });
 

@@ -241,6 +241,8 @@
 .voyager-tools .vt-editor .choices { margin: 0; }
 .voyager-tools .vt-editor input[type="number"], .voyager-tools .vt-editor input[type="text"] { width: 100%; max-width: 320px; }
 .voyager-tools .vt-editor textarea.vt-field { width: 100%; min-height: 56px; }
+.voyager-tools .vt-editor textarea.vt-field[data-vt-type="string"] { min-height: 0; }
+.voyager-tools .vt-editor .opt.is-readonly { cursor: default; opacity: 0.75; }
 .voyager-tools .vt-fieldset {
   border: 1px solid var(--border-dim, #1d1d26);
   border-radius: var(--radius, 2px);

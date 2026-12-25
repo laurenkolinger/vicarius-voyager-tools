@@ -254,6 +254,55 @@ class PhaseTooltipTests(unittest.TestCase):
         self.assertIn("schema", match.group(1))
         self.assertTrue(match.group(1).startswith("Choose "))
 
+    def test_the_phase_tooltip_names_the_launch_refusal_and_closes_on_no_negation(self):
+        panel = (HERE.parent / "templates" / "voyager_tools" / "panel.html").read_text(encoding="utf-8")
+        text = re.search(r'aria-label="About the phase choice" title="([^"]+)"', panel).group(1)
+        self.assertIn("Voyager 2 refuses at launch", text)
+        closing = re.split(r"[.;,]\s", text.rstrip(". "))[-1]
+        self.assertIsNone(NEGATION_RE.search(closing), closing)
+
+
+NEGATION_RE = re.compile(r"\b(no|not|never|cannot|without|none|nothing)\b|n't\b", re.IGNORECASE)
+
+
+class ReviewedWordingTests(unittest.TestCase):
+    """The panel calls one site, transect and season a timepoint everywhere, as
+    the 3D registry's glossary does, and the reviewed facts stay right."""
+
+    def setUp(self):
+        schema = ps.load_schema("voyager2")
+        self.tooltips = {entry.get("path") or entry["id"]: entry["tooltip"]
+                         for entry in schema["keys"] + schema["sections"]}
+
+    def test_no_panel_text_says_survey(self):
+        word = re.compile(r"\bsurveys?\b", re.IGNORECASE)
+        for name in ("voyager1", "voyager2"):
+            schema = ps.load_schema(name)
+            for entry in schema["keys"] + schema["sections"]:
+                for field in ("label", "tooltip"):
+                    with self.subTest(name=name, entry=entry.get("path") or entry["id"], field=field):
+                        self.assertIsNone(word.search(entry.get(field, "")))
+        panel = (HERE.parent / "templates" / "voyager_tools" / "panel.html").read_text(encoding="utf-8")
+        self.assertEqual(word.findall(" ".join(re.findall(r'title="([^"]*)"', panel))), [])
+
+    def test_rasters_are_exported_on_their_own_extent(self):
+        for section in ("dem", "orthomosaic"):
+            self.assertNotIn("shared frame", self.tooltips[section])
+            self.assertIn("own extent", self.tooltips[section])
+
+    def test_the_upload_limit_counts_builds_and_leaves_a_note(self):
+        text = self.tooltips["voyager2.sketchfab.max_upload_mb"]
+        self.assertIn("60 percent of the previous face count, at most 3 builds in all", text)
+        self.assertIn("leaves a note on the timepoint", text)
+        self.assertNotIn("refuses", text)
+
+    def test_the_program_path_tooltips_ask_for_the_full_path(self):
+        for path in ("voyager2.colour_correction.interpreter", "voyager2.flyover.interpreter",
+                     "voyager2.sketchfab.reencode_interpreter", "voyager2.flyover.blender"):
+            self.assertTrue(self.tooltips[path].startswith("Type the full path"), path)
+        header = SCHEMA_PATH.read_text(encoding="utf-8").split("\nphase:")[0]
+        self.assertIn("never expands ~", header)
+
 
 try:
     from test_params_editor_js import editor_keys  # noqa: E402
