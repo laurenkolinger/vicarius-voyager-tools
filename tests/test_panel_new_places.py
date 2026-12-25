@@ -261,6 +261,64 @@ class BatchModel(unittest.TestCase):
                 self.assertLessEqual(len(name), v1runs.MAX_TEXT_CHARS)
         self.assertEqual(self.model(layout_version=True)["layout_version"], 1)
 
+    def test_a_place_resolves_to_its_share_and_an_unknown_place_keeps_its_name(self):
+        base = {"batch_id": "b", "status": "running", "layout_version": 2, "turns": [],
+                "store_plan": {"working": ["tcrmp_3d_working", "spare_working"]}}
+        shares = {"tcrmp_3d_working": "TCRMP_3D_working"}
+        line = v1runs.build_model({"batch": base}, lambda c: c, shares.get)["batch"]
+        self.assertEqual(line["working_places"], ["TCRMP_3D_working", "spare_working"])
+
+    def test_a_resolver_that_fails_or_answers_garbage_keeps_the_place_name(self):
+        base = {"batch_id": "b", "status": "running", "layout_version": 2, "turns": [],
+                "store_plan": {"working": ["tcrmp_3d_working"]}}
+        for resolver in (lambda n: None, lambda n: {"x": 1}, lambda n: "", lambda n: "a\x00" + "b" * 900):
+            names = v1runs.build_model({"batch": base}, lambda c: c, resolver)["batch"]["working_places"]
+            self.assertEqual(len(names), 1)
+            self.assertLessEqual(len(names[0]), v1runs.MAX_PLACE_CHARS)
+            self.assertNotIn("\x00", names[0])
+
+
+class PlaceShareSeam(unittest.TestCase):
+    """voyagertools/views.py resolves a place name to its share through the path library, or answers ""."""
+
+    def setUp(self):
+        from voyagertools import views
+        self.views = views
+        self.saved = views._layout_module
+
+    def tearDown(self):
+        self.views._layout_module = self.saved
+
+    def fake_layout(self, places, fail=None):
+        """A stand-in path library whose settings hold `places` (name -> share)."""
+        class LayoutError(ValueError):
+            pass
+
+        def load_settings():
+            if fail == "layout":
+                raise LayoutError("The places settings file is format 1.")
+            if fail is not None:
+                raise fail
+            return SimpleNamespace(places=places)
+
+        def place_named(settings, name):
+            if name not in settings.places:
+                raise LayoutError(f"no place {name}")
+            return SimpleNamespace(name=name, share=settings.places[name])
+        return SimpleNamespace(LayoutError=LayoutError, load_settings=load_settings, place_named=place_named)
+
+    def test_the_default_resolver_answers_the_share(self):
+        self.views._layout_module = lambda: self.fake_layout({"tcrmp_3d_working": "TCRMP_3D_working"})
+        self.assertEqual(self.views._place_share_default("tcrmp_3d_working"), "TCRMP_3D_working")
+        self.assertEqual(self.views._place_share_default("unknown"), "")
+
+    def test_the_default_resolver_answers_blank_when_the_settings_do_not_read(self):
+        self.views._layout_module = lambda: self.fake_layout({}, fail="layout")
+        self.assertEqual(self.views._place_share_default("tcrmp_3d_working"), "")
+        self.views._layout_module = lambda: self.fake_layout({}, fail=OSError("gone"))
+        self.assertEqual(self.views._place_share_default("tcrmp_3d_working"), "")
+        self.assertEqual(self.views._place_share_default(None), "")
+
 
 class ManualEditWords(unittest.TestCase):
     """The manual edit review and upload words: an edit goes back to the server, the working store or the Shelf."""

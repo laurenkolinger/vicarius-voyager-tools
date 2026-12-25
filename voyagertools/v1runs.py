@@ -214,17 +214,32 @@ def _layout_version(batch: Mapping) -> int:
     return OLD_PLACES_LAYOUT
 
 
-def _working_places(batch: Mapping) -> list[str]:
-    """The working store place names the batch's recorded store plan gives, cleaned; [] when it records none."""
+def _working_places(batch: Mapping, place_share: Callable[[str], str] | None = None) -> list[str]:
+    """The working store places the batch's recorded store plan gives, cleaned; [] when it records none.
+
+    Parameters:
+        batch: the driver's batch record.
+        place_share: maps a place name to its shared folder's name ("" when unknown); None shows the names.
+    Returns:
+        One display string per place: its share when place_share gives a string, else the place name.
+    """
     plan = _mapping(batch.get("store_plan"))
     names = plan.get("working")
     if not isinstance(names, list):
         return []
-    cleaned = (clean_text(n, MAX_PLACE_CHARS) for n in names[:MAX_PLACES] if isinstance(n, str))
-    return [n for n in cleaned if n]
+    cleaned = [n for n in (clean_text(n, MAX_PLACE_CHARS) for n in names[:MAX_PLACES] if isinstance(n, str)) if n]
+    if place_share is None:
+        return cleaned
+    shown = []
+    for name in cleaned:
+        share = place_share(name)
+        share = clean_text(share, MAX_PLACE_CHARS) if isinstance(share, str) else ""
+        shown.append(share or name)
+    return shown
 
 
-def _batch_line(status: Mapping, batch: Mapping, rows: list[dict]) -> dict:
+def _batch_line(status: Mapping, batch: Mapping, rows: list[dict],
+                place_share: Callable[[str], str] | None = None) -> dict:
     """The batch part of the model: ids, status, Shelf folder, recorded layout and working store, time limit."""
     # The top-level limit comes first: the driver sends it on every status, so a paused batch shows it too.
     limit = _limit_for({}, status, batch)
@@ -236,15 +251,17 @@ def _batch_line(status: Mapping, batch: Mapping, rows: list[dict]) -> dict:
             "status": clean_text(batch.get("status"), 40) or "unknown",
             "role": STATUS_ROLES.get(clean_text(batch.get("status"), 40), ROLE_UNKNOWN),
             "shelf_root": clean_text(batch.get("shelf_root"), 1024), "time_limit_hours": limit,
-            "layout_version": _layout_version(batch), "working_places": _working_places(batch)}
+            "layout_version": _layout_version(batch), "working_places": _working_places(batch, place_share)}
 
 
-def build_model(status, site_name: Callable[[str], str]) -> dict:
+def build_model(status, site_name: Callable[[str], str], place_share: Callable[[str], str] | None = None) -> dict:
     """The model of the Voyager 1 batch pane from the driver status.
 
     Parameters:
         status: the dict GET /api/status answered; anything else gives the no-batch model.
         site_name: maps a site code to its full name.
+        place_share: maps a store place name to its shared folder's name for the batch line ("" when unknown);
+            None shows the place names.
     Returns:
         {"batch": dict or None, "turns": [row], "line": a sentence when there is no batch or no turns,
         "truncated": True when more than MAX_TURNS turns were cut}. Pending turns carry pending_index
@@ -259,5 +276,5 @@ def build_model(status, site_name: Callable[[str], str]) -> dict:
     pending = [r for r in rows if r["status"] == STATUS_PENDING]
     for index, row in enumerate(pending):
         row["pending_index"], row["pending_count"] = index, len(pending)
-    return {"batch": _batch_line(status, batch, rows), "turns": rows,
+    return {"batch": _batch_line(status, batch, rows, place_share), "turns": rows,
             "line": "" if rows else "The batch has no turns.", "truncated": len(raw_turns) > MAX_TURNS}
