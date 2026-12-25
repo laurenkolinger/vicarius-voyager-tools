@@ -105,7 +105,8 @@ class UploadsPane(PanesCase):
         check(results, 'dialog', await waitFor(function () { return !!dialog(); }));
         var text = dialog().textContent;
         check(results, 'names_each', text.indexOf('Upload 2 transects to the server') !== -1 &&
-              text.indexOf('MRS T2 (MRS_T2_2023_2024.psx): the Shelf folder MRS_T2_3D is renamed to MRS_T2_3D_voy1_archive') !== -1 &&
+              text.indexOf('MRS T2 (MRS_T2_2023_2024.psx): if its build is on the Shelf, the Shelf folder MRS_T2_3D is renamed to MRS_T2_3D_voy1_archive') !== -1 &&
+              text.indexOf('A build in the working store goes back over its working copy') !== -1 &&
               text.indexOf('Lang Bank Red Hind FSA (LBH) T3') !== -1, text);
         check(results, 'one_shelf_read', calls('GET', '/api/settings/shelf').length === 1);
         q('[data-vt-dialog="ok"]').click();

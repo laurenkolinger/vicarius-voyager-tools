@@ -9,7 +9,8 @@
  * /manual-edit/api/uploads?limit=50) with Watch. Upload ticked checks the
  * panel initials, reads the Shelf copy setting (GET /api/settings/shelf),
  * asks for a confirmation that names each transect and what happens to its
- * Shelf copy, and starts one upload set through POST /manual-edit/api/uploads
+ * Shelf copy when its build is on the Shelf (a build in the working store
+ * goes back over its working copy), and starts one upload set through POST /manual-edit/api/uploads
  * {items, initials}. The progress window is the editor's own component,
  * window.ManualEditUpload.mount (static/manual_edit_upload.js of the manual
  * edit module, loaded once with its stylesheet when the page lacks it), in a
@@ -38,6 +39,8 @@
   var TICKS_SHOWN_ABOVE = 2;  // Tick all and Untick all appear for more than two choices (design 5.2)
   var HTTP_NOT_FOUND = 404;
   var ARCHIVE_SUFFIX = "_voy1_archive";
+  var ON_SHELF = "if its build is on the Shelf, ";
+  var LINE_WORKING_COPY = "A build in the working store goes back over its working copy, whatever the Shelf copy setting says.";
   var MANUAL_EDIT_BASE = "/manual-edit";
   var UPLOAD_SCRIPT = MANUAL_EDIT_BASE + "/static/manual_edit_upload.js";
   var UPLOAD_CSS = MANUAL_EDIT_BASE + "/static/manual_edit.css";
@@ -147,11 +150,14 @@
 
   // uploadPlanLines(items, archive): the confirmation's lines; archive is the
   // Shelf copy setting (true archive, false overwrite, null when unread), which
-  // a transect pinned by its first upload attempt does not follow.
+  // a transect pinned by its first upload attempt does not follow. A project
+  // card does not say whether its build is on the Shelf or in the working
+  // store, so each Shelf clause says it holds for a build on the Shelf and one
+  // closing line says what happens to a build in the working store.
   function uploadPlanLines(items, archive) {
     var lines = ["Upload " + plural(items.length, "transect") + " to the server, one after another:"];
     items.forEach(function (item) {
-      var head = transectWords(item) + " (" + item.psx + "): ";
+      var head = transectWords(item) + " (" + item.psx + "): " + ON_SHELF;
       var folder = item.processing_folder;
       var pinned = pinnedLine(item);
       if (pinned) {
@@ -166,6 +172,7 @@
         lines.push(head + "the Shelf copy is archived or overwritten as the Shelf copy setting says when the upload starts.");
       }
     });
+    lines.push(LINE_WORKING_COPY);
     return lines;
   }
 
