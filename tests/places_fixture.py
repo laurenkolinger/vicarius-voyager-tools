@@ -5,9 +5,9 @@ Purpose: One made-up build on the new places for the cleaner, rewind and
          gate tests: the 3D places settings from the shared test fixture
          (fixture_places.load_fixture, the made-up places of
          /mnt/rip/vicarius_drive/vicarius/_METADATA/3d/tests/fixtures/places3d_format2.json),
-         a Voyager 1 batch record on the new places with one done turn, its
-         folder on disk inside a temporary folder, and the copies index line
-         of its working copy. Every place name comes from the fixture; no
+         a Voyager 1 batch record on the new places with one done turn whose
+         own deposit check passed, its folder on disk inside a temporary folder, and the copies index line
+         that turn wrote for its working copy. Every place name comes from the fixture; no
          test names a share or reaches a real drive.
 Inputs:  a temporary folder.
 Outputs: a NewBuild with the settings, the record, the folder and the line.
@@ -35,6 +35,8 @@ SITE, NUMBER = "SCP", "T2"
 IDS = ("SCP_T2_2023ann", "SCP_T2_2024_pbl")
 TOKENS = ("2023ann", "2024_pbl")
 WORKING_INDEX = 1   # the fixture's working place whose share is named for its tree
+SEASON_SET = "2023ann+2024_pbl"   # layout3d.season_set_name(IDS), as the driver records it
+COPY_ID = "C20261225-093000-1"    # the copy id the deposit of turn 1 recorded
 
 
 class NewBuild:
@@ -57,13 +59,16 @@ class NewBuild:
         self.working = project.path
         self.turn = {"id": 1, "type": "tcrmp3d", "phase": 1, "status": "done", "transect_folder": TRANSECT,
                      "X": stage, "select": {"ids": list(IDS)}, "deposit_place": self.place.name,
-                     "shelf": {TRANSECT + "_3D": self.working},
+                     "shelf": {TRANSECT + "_3D": self.working}, "season_set": SEASON_SET,
+                     "copy_ids": [COPY_ID],
+                     "verify": {"deposit": {"passed": True, "per_folder": {TRANSECT + "_3D": {"passed": True}}}},
                      "deposit_set": [{"transect": TRANSECT, "processing_location": self.folder,
                                       "readable_ids": list(IDS)}]}
         self.batch = {"batch_id": BATCH_ID, "lane": "voyager1", "layout_version": 2, "initials": "LO",
                       "batch_folder": self.batch_folder, "status": "done", "turns": [self.turn]}
-        self.line = {"copy_id": "C-1", "what": "working", "status": "current", "site": SITE, "transect": NUMBER,
-                     "place": self.place.name, "relative_path": project.relative, "check_state": "matched"}
+        self.line = {"copy_id": COPY_ID, "what": "working", "status": "current", "site": SITE, "transect": NUMBER,
+                     "place": self.place.name, "relative_path": project.relative, "check_state": "matched",
+                     "season_set": SEASON_SET, "note": f"deposited by batch {BATCH_ID} turn 1"}
         self.copies = [self.line]
         self.top = layout3d.local_stage_folder(self.settings, "voyager1").path.rsplit("/", 1)[0]
         if make_folder:
