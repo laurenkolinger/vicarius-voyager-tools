@@ -243,6 +243,18 @@ class PublicRepositoryTests(unittest.TestCase):
         self.assertEqual(schema_keys()["voyager2.sketchfab.keyring_entry"]["default"], "sketchfab_token")
 
 
+class PhaseTooltipTests(unittest.TestCase):
+    """The phase choice's tooltip describes the two editor schemas as they are."""
+
+    def test_voyager2_is_no_longer_called_a_draft(self):
+        panel = (HERE.parent / "templates" / "voyager_tools" / "panel.html").read_text(encoding="utf-8")
+        match = re.search(r'aria-label="About the phase choice" title="([^"]+)"', panel)
+        self.assertIsNotNone(match)
+        self.assertNotIn("draft", match.group(1))
+        self.assertIn("schema", match.group(1))
+        self.assertTrue(match.group(1).startswith("Choose "))
+
+
 try:
     from test_params_editor_js import editor_keys  # noqa: E402
 except ImportError:  # pragma: no cover - the sibling test file always ships with this one
