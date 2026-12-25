@@ -282,7 +282,7 @@ def plan_folder(path: str, rows, local_snapshot_fn: Callable, remote_snapshot_fn
         plan["status"] = STATUS_NO_ROW
         plan["detail"] = "No registry row names this folder; look at it by hand before removing anything."
         return plan
-    on_new = _rows_on_new_places(matched, is_new_store)
+    on_new = rows_on_new_places(matched, is_new_store)
     if on_new:
         plan["status"] = STATUS_NOT_SHELVED
         plan["detail"] = on_new
@@ -311,17 +311,18 @@ def plan_folder(path: str, rows, local_snapshot_fn: Callable, remote_snapshot_fn
     return plan
 
 
-def _rows_on_new_places(rows, is_new_store: Callable | None) -> str:
-    """The sentence for matched rows whose processing location lies in a store of the new places, or ""."""
+def rows_on_new_places(rows, is_new_store: Callable | None, columns=("processing_location",)) -> str:
+    """The sentence for matched rows with a location cell in a store of the new places, or "" (also when no test is given)."""
     if is_new_store is None:
         return ""
     for row in rows:
-        location = str(row.get("processing_location") or "").strip()
-        found = is_new_store(location) if location else None
-        if found:
-            store = getattr(found, "store", None) or "a"
-            ids = ", ".join(str(r.get("readable_id") or "") for r in rows) or "this transect"
-            return NEW_STORE_ROW.format(ids=ids, store=store, location=location)
+        for column in columns:
+            location = str(row.get(column) or "").strip()
+            found = is_new_store(location) if location else None
+            if found:
+                store = getattr(found, "store", None) or "a"
+                ids = ", ".join(str(r.get("readable_id") or "") for r in rows) or "this transect"
+                return NEW_STORE_ROW.format(ids=ids, store=store, location=location)
     return ""
 
 
@@ -965,5 +966,5 @@ __all__ = [
     "append_processing_log", "LAYOUT_NEW_PLACES", "STATUS_REFUSED", "STATUS_NO_WORKING_COPY", "NewPlacesRefused",
     "layout_of", "places_error_sentence", "store_path_test", "own_batch_folder_name", "build_folder",
     "working_copy_of", "anchored_new_build", "plan_new_build", "plan_new_builds", "turn_for_folder",
-    "delete_new_build", "new_places_exclusions", "crossing_point",
+    "delete_new_build", "new_places_exclusions", "crossing_point", "rows_on_new_places",
 ]
