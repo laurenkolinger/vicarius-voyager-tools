@@ -69,7 +69,8 @@ FOLDER = "MRS_T1_3D"  # the one processing folder of MRS T1, named for site and 
 NAV_GROUPS = [
     ("Records", ["order", "editrows", "seasons", "prompts"]),
     ("Manual edit", ["review", "uploads", "timelines", "settings", "shelf", "manual"]),
-    ("Voyager", ["runs", "v1runs", "params", "rewind", "spot", "workbench"]),
+    # the panes found by file name (voyagertools/*_pane.py) follow the Voyager group's own, in name order
+    ("Voyager", ["runs", "v1runs", "params", "rewind", "spot", "workbench", "stores"]),
     ("Desktop", ["locks", "modules", "appearance", "floors", "gpu"]),
     ("History", ["history"]),
 ]
@@ -77,7 +78,7 @@ ALL_TABS = [key for _group, keys in NAV_GROUPS for key in keys]
 # The panel's scripts in load order: the pane seam first, then one script per
 # group of panes (program C spec 5.3).
 PANEL_SCRIPT_NAMES = ["voyager_tools.js", "vt_settings.js", "vt_uploads.js", "vt_timelines.js", "vt_setaside.js", "vt_review.js",
-                      "vt_v1runs.js", "vt_edit_rows.js"]
+                      "vt_v1runs.js", "vt_edit_rows.js", "vt_stores.js"]
 PANEL_SCRIPT_URLS = ["/voyager-tools/static/" + name + "?v=" + views.ASSET_VERSION for name in PANEL_SCRIPT_NAMES]
 
 SEED_V1 = """# params_version: 1.0.0

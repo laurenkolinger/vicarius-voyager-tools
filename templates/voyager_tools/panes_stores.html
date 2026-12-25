@@ -1,0 +1,80 @@
+{#
+  File:    templates/voyager_tools/panes_stores.html
+  Purpose: The Stores pane of the Atlas control panel, included by panel.html
+           through the pane list of views.discover_panes (its pane file is
+           voyagertools/stores_pane.py): the switch for new batches, one card
+           per shared folder of the 3D stores from the driver's readings, the
+           finished list in fill order with the place now receiving closings
+           marked, Add place and the status of a place. Filled by
+           static/vt_stores.js over /voyager-tools/api/stores. Var-free.
+#}
+
+      {# Stores: the places of the 3D stores, Add place and the switch #}
+      <section class="vt-pane" id="vt-stores" role="tabpanel" data-vt-pane="stores" aria-labelledby="vt-stores-h" hidden>
+        <div class="pane-head">
+          <h2 id="vt-stores-h">Stores</h2>
+          <button type="button" class="tip" aria-label="About the stores" title="A store is one role of storage and a place is one shared folder on the storage server: working copies sit in the working place while a transect is built, edited and run through Voyager 2, finished seasons go to the finished places in list order, and approved products go to the products place. A card is green at 10 transects of room or more, amber under 10, and red under 3, below its reserve, unreadable, or after a failed write test."><span>i</span></button>
+        </div>
+        <p class="result result-error" data-vt="st-settings-error" role="alert" hidden></p>
+
+        <section class="vt-fieldset" aria-labelledby="vt-st-switch-h">
+          <h3 class="vt-v1-sub" id="vt-st-switch-h">New batches</h3>
+          <p class="vt-line" data-vt="st-switch-line"></p>
+          <dl class="choices">
+            <div>
+              <dt><span class="vt-dt-flow"><span id="vt-st-switch-l">Places</span>
+                  <button type="button" class="tip" aria-label="About the switch" title="Tick this to start every new batch on the new places; batches already made keep the places their records name. VICARIUS refuses the new places until the working place has passed its write test."><span>?</span></button></span></dt>
+              <dd role="group" aria-labelledby="vt-st-switch-l"><label class="opt"><input type="checkbox" data-vt="st-switch"> New batches use the new places</label></dd>
+            </div>
+          </dl>
+          <div class="actions">
+            <button type="button" class="btn btn-primary" data-vt="st-switch-go" title="Save the switch after a confirmation. VICARIUS signs the change with the initials at the top of the panel.">Save the switch</button>
+          </div>
+        </section>
+
+        <h3 class="vt-v1-sub">Places</h3>
+        <p class="result result-error" data-vt="st-cards-error" role="status" hidden></p>
+        <ul class="rows" data-vt="st-cards"></ul>
+
+        <h3 class="vt-v1-sub">Finished list</h3>
+        <p class="vt-line" data-vt="st-finished-line"></p>
+        <ol class="rows" data-vt="st-finished"></ol>
+
+        <section class="vt-fieldset" aria-labelledby="vt-st-add-h">
+          <h3 class="vt-v1-sub" id="vt-st-add-h">Add place</h3>
+          <dl class="choices">
+            <div>
+              <dt><span class="vt-dt-flow"><label for="vt-st-share">Shared folder</label>
+                  <button type="button" class="tip" aria-label="About the shared folder" title="Type the shared folder's name exactly as DSM shows it; VICARIUS finds its volume over the driver's login and refuses a name found on no volume or on two."><span>?</span></button></span></dt>
+              <dd><input type="text" id="vt-st-share" class="vt-field" maxlength="63" autocomplete="off" spellcheck="false" data-vt="st-share"></dd>
+            </div>
+            <div>
+              <dt><span class="vt-dt-flow"><label for="vt-st-reserve">Reserve, GB</label>
+                  <button type="button" class="tip" aria-label="About the reserve" title="Type the free space, in GB, no write may take the place below; 1,000 GB is usual for a whole drive. VICARIUS refuses a write when the free space less the write's size times 1.25 falls under it."><span>?</span></button></span></dt>
+              <dd><input type="text" id="vt-st-reserve" class="vt-field" inputmode="numeric" maxlength="7" autocomplete="off" value="1000" data-vt="st-reserve"></dd>
+            </div>
+            <div>
+              <dt><span class="vt-dt-flow"><label for="vt-st-role">Role</label>
+                  <button type="button" class="tip" aria-label="About the role" title="Choose the store the place joins; it goes to the end of that store's list. A finished place receives closings only once every place before it lacks room."><span>?</span></button></span></dt>
+              <dd><select id="vt-st-role" class="vt-field" data-vt="st-role">
+                <option value="finished">Finished seasons</option>
+                <option value="working">Working copies</option>
+                <option value="products">Products</option>
+              </select></dd>
+            </div>
+            <div>
+              <dt><span class="vt-dt-flow"><label for="vt-st-initials">Initials</label>
+                  <button type="button" class="tip" aria-label="About the initials" title="Type the two to four letters that sign this change. VICARIUS starts them on the initials you signed in with and writes them into the store settings as the last writer."><span>?</span></button></span></dt>
+              <dd><input type="text" id="vt-st-initials" class="w-initials" maxlength="4" autocomplete="off" spellcheck="false" data-vt="st-initials"></dd>
+            </div>
+          </dl>
+          <div class="actions">
+            <button type="button" class="btn btn-primary" data-vt="st-add-go" title="Find the folder, run the write test on it, and save it after a confirmation. VICARIUS saves nothing when the test fails.">Add place</button>
+          </div>
+        </section>
+
+        <div class="actions">
+          <button type="button" class="btn" data-vt="st-refresh">Refresh</button>
+        </div>
+        <p class="result" data-vt="st-result" role="status"></p>
+      </section>

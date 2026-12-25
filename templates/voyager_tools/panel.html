@@ -9,7 +9,10 @@
            panes are in panes_manual_edit.html (static/vt_review.js,
            static/vt_uploads.js, static/vt_timelines.js)
            and the settings and desktop panes in panes_settings.html, filled
-           by static/vt_settings.js. Var-free: the desktop
+           by static/vt_settings.js; every pane found by file name
+           (voyagertools/*_pane.py, views.discover_panes, the variable
+           panes) adds its tab to the Voyager group and its own template,
+           panes_stores.html among them. Otherwise var-free: the desktop
            window and the standalone page include the same markup, and
            static/voyager_tools.js fills every list from the JSON API under
            data-vt-base. The root <section class="voyager-tools"> is what
@@ -61,6 +64,10 @@
       <button type="button" class="vt-tab" role="tab" data-vt-tab="rewind" aria-controls="vt-rewind" aria-selected="false" title="Show the rewind: take one timepoint back to before step 1 or before step 0, or a transect back to before Voyager 2, after a dry run lists what would change.">Rewind</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="spot" aria-controls="vt-spot" aria-selected="false" title="Show the spot redo: rewind one timepoint to before step 1 for another Voyager 1 run, or mark a transect for another Voyager 2 run.">Spot redo</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="workbench" aria-controls="vt-workbench" aria-selected="false" title="Show every copy left on the Workbench and the Voyager 2 stage with its Shelf check, and delete the copies that may go.">Clean workbench</button>
+      {# Panes found by file name (voyagertools/*_pane.py, views.discover_panes), in name order #}
+      {% for pane in panes or [] %}
+      <button type="button" class="vt-tab" role="tab" data-vt-tab="{{ pane.key }}" aria-controls="vt-{{ pane.key }}" aria-selected="false" title="{{ pane.tip }}">{{ pane.title }}</button>
+      {% endfor %}
       <p class="vt-nav-group" role="presentation">Desktop</p>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="locks" aria-controls="vt-locks" aria-selected="false" title="Show which modules are locked for everyone.">Module locks</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="modules" aria-controls="vt-modules" aria-selected="false" title="Show every module's display name, category and status, and open the Module Menu that edits them.">Module details</button>
@@ -342,6 +349,11 @@
 
       {# 11 to 19. The settings, desktop and history panes #}
       {% include "voyager_tools/panes_settings.html" %}
+
+      {# The panes found by file name, each with its own template #}
+      {% for pane in panes or [] %}
+      {% include pane.template %}
+      {% endfor %}
 
     </div>
   </section>

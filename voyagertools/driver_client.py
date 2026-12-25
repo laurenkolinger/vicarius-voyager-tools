@@ -3,7 +3,9 @@
 Module: voyagertools/driver_client.py
 Purpose: A small HTTP client for the driver (VOX) API, used by the Voyager 1
          runs pane to read the batch, preview and run a flush, move a pending
-         turn and change the batch's Shelf. Every call is for lane voyager1.
+         turn and change the batch's Shelf, and by the Stores pane to read the
+         store readings and run a place's write test. Every call is for lane
+         voyager1 unless the caller names another.
          Every method returns the parsed JSON object the driver answered or
          raises DriverError, which carries one plain sentence; a 400, 404 or
          409 from the driver passes its own "error" sentence through verbatim.
@@ -37,6 +39,11 @@ WRITE_TIMEOUT_S = 600
 # A flush waits up to 30 s of grace and 30 s for the build to go, then deletes a Workbench folder of several
 # hundred GB; it can take minutes, so it has its own limit.
 FLUSH_TIMEOUT_S = 900
+# The store readings read every place of the 3D stores (a df over the driver's login, cached ten minutes); the
+# write test writes, reads back and removes 1,024 bytes on one place.
+STORES_TIMEOUT_S = 60
+WRITE_TEST_TIMEOUT_S = 120
+PLACE_NAME_MAX_CHARS = 63
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # The driver refuses a flush or Shelf change reason longer than this (driver/flush.py REASON_MAX_CHARS); the
 # panel routes and the pane inputs use the same number.
@@ -292,3 +299,23 @@ class DriverClient:
         body = {"batch_id": _text(batch_id, "batch_id", MAX_PATH_CHARS),
                 "turn_id": _positive_int(turn_id, "turn_id"), "initials": _text(initials, "initials", 4)}
         return self._request("POST", "/api/phase2/clean_turn", body=body, timeout=WRITE_TIMEOUT_S)
+
+    def stores(self) -> dict:
+        """GET /api/stores: the driver's reading and room report of every place of the 3D stores.
+
+        Returns:
+            {"readings": [...], "reports": [...], "settings_error": str or None}.
+        """
+        return self._request("GET", "/api/stores", timeout=STORES_TIMEOUT_S)
+
+    def write_test(self, place: str, initials: str) -> dict:
+        """POST /api/stores/write-test: the driver writes, reads back and removes a 1,024 byte file on one place.
+
+        Parameters:
+            place: the place's name in the store settings, for example its share in lower case.
+            initials: who asked, two to four letters.
+        Returns:
+            The place's reading, with write_test "passed" or "failed" and its time.
+        """
+        body = {"place": _text(place, "place", PLACE_NAME_MAX_CHARS), "initials": _text(initials, "initials", 4)}
+        return self._request("POST", "/api/stores/write-test", body=body, timeout=WRITE_TEST_TIMEOUT_S)

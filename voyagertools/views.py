@@ -696,7 +696,8 @@ def page():
         return lock_page_html(), HTTP_LOCKED
     if not deps.is_admin():
         return _admin_json()
-    return render_template("voyager_tools/index.html", base=URL_PREFIX, v=ASSET_VERSION)
+    return render_template("voyager_tools/index.html", base=URL_PREFIX, v=ASSET_VERSION, panes=PANES,
+                           pane_scripts=[p["script"] for p in PANES])
 
 
 def _fragment_tool(value) -> str | None:
@@ -761,7 +762,7 @@ def fragment_payload(tool: str | None = None) -> dict:
     gate = gate_payload()
     if gate is not None:
         return gate
-    page_html = render_template("voyager_tools/index.html", base=URL_PREFIX, v=ASSET_VERSION)
+    page_html = render_template("voyager_tools/index.html", base=URL_PREFIX, v=ASSET_VERSION, panes=PANES)
     section = slice_section(page_html, ROOT_SECTION_PREFIX)
     if section is None:
         return {"error": "could not extract the Atlas control panel fragment"}
@@ -1918,3 +1919,66 @@ __all__ = [
 # fragment) register on the same blueprint; imported last because they use
 # the gates and seams defined above.
 from . import manual_edit_views  # noqa: E402,F401  (registers routes on voyager_tools_bp)
+
+
+# --- panes found by file name ------------------------------------------------------------
+
+PANE_FILE_GLOB = "*_pane.py"
+PANE_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")  # static/voyager_tools.js PANE_KEY_RE
+PANE_SCRIPT_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,40}\.js\Z")
+PANE_TEXT_KEYS = ("title", "template", "script", "tip")
+
+
+def _checked_pane(info, where: str) -> dict:
+    """A pane's register() answer, checked: key, title, template, script and tip as text, admin a bool.
+
+    Raises:
+        RuntimeError: naming the file and the key that is wrong, so a broken pane stops the panel at start.
+    """
+    if not isinstance(info, Mapping):
+        raise RuntimeError(f"The pane file {where} returned {type(info).__name__} from register(), not a mapping.")
+    if not isinstance(info.get("key"), str) or not PANE_KEY_PATTERN.fullmatch(info["key"]):
+        raise RuntimeError(f"The pane file {where} gives the key {info.get('key')!r}; a key is a short lowercase name.")
+    for key in PANE_TEXT_KEYS:
+        if not isinstance(info.get(key), str) or not info[key].strip():
+            raise RuntimeError(f"The pane file {where} gives no text for {key}.")
+    if not PANE_SCRIPT_PATTERN.fullmatch(info["script"]):
+        raise RuntimeError(f"The pane file {where} names the script {info['script']!r}, not a file of static/.")
+    if not isinstance(info.get("admin"), bool):
+        raise RuntimeError(f"The pane file {where} gives admin as {info.get('admin')!r}, not true or false.")
+    return dict(info)
+
+
+def discover_panes(folder: Path, package: str, blueprint) -> list[dict]:
+    """Import every <name>_pane.py of a package folder in name order and call its register(blueprint).
+
+    A pane file adds its own routes to the blueprint and answers its title,
+    template, admin flag, script and tab tip; the panel lists the panes in
+    that order and loads each script after the panel's own. A new pane is
+    therefore a new file only (task M9's status view among them).
+
+    Parameters:
+        folder: the package folder to look in.
+        package: the package's import name (voyagertools here).
+        blueprint: the blueprint each pane registers its routes on.
+    Returns:
+        One checked dict per pane, in file name order.
+    Raises:
+        RuntimeError: a pane file without register(), a malformed answer, or two panes with one key.
+    """
+    found, keys = [], set()
+    for path in sorted(Path(folder).glob(PANE_FILE_GLOB)):
+        module = importlib.import_module(f"{package}.{path.stem}")
+        register = getattr(module, "register", None)
+        if not callable(register):
+            raise RuntimeError(f"The pane file {path} has no register(blueprint) function.")
+        info = _checked_pane(register(blueprint), str(path))
+        if info["key"] in keys:
+            raise RuntimeError(f"The pane file {path} repeats the pane key {info['key']}.")
+        keys.add(info["key"])
+        found.append(info)
+    return found
+
+
+PANES = discover_panes(_PKG, __package__, voyager_tools_bp)
+PANEL_SCRIPTS = PANEL_SCRIPTS + tuple(p["script"] for p in PANES if p["script"] not in PANEL_SCRIPTS)

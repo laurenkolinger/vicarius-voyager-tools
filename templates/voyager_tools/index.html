@@ -42,5 +42,7 @@
   <script src="{{ base }}/static/vt_review.js?v={{ v }}"></script>
   <script src="{{ base }}/static/vt_v1runs.js?v={{ v }}"></script>
   <script src="{{ base }}/static/vt_edit_rows.js?v={{ v }}"></script>
+  {% for src in pane_scripts or [] %}<script src="{{ base }}/static/{{ src }}?v={{ v }}"></script>
+  {% endfor %}
 </body>
 </html>
