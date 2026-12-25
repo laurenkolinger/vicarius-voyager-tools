@@ -10,7 +10,7 @@
  * it reaches innerHTML.
  *
  * The pure helpers (esc, initialsSeed, addBody, cardHtml, finishedHtml,
- * switchLine) are exported to node through module.exports for
+ * switchLine, localLine) are exported to node through module.exports for
  * tests/test_stores_pane.py.
  */
 (function () {
@@ -25,6 +25,8 @@
   var LINE_RESERVE = "Type the reserve as a whole number of GB.";
   var LINE_SHARE = "Type the shared folder's name first.";
   var ROLE_WORDS = { working: "working copies", finished: "finished seasons", products: "products" };
+  // What a batch on the new places does in each local place of places3d.json.
+  var LOCAL_WORDS = { tear_processing: "builds and edits", tear_analysis: "analyses" };
   // The state roles of static/vicarius_roles.css: green verified, amber attention, red failed.
   var CHIP_ROLE = { green: "role-verified", amber: "role-attention", red: "role-failed" };
   // Each browser limit is the panel server's driver limit plus a margin (voyagertools/driver_client.py).
@@ -105,11 +107,24 @@
 
   // switchLine(version): the sentence under New batches.
   function switchLine(version) {
-    return version === 2 ? "New batches use the new places." : "New batches use today's places.";
+    return version === 2 ? "New batches use the new places." : "New batches use the old places.";
+  }
+
+  // localLine(local): the sentence naming the folders on this machine a batch on the new places
+  // works in (GET /api/stores "local", from places3d.json); "" when the settings list none. The
+  // pane writes it with textContent, so it is plain text.
+  function localLine(local) {
+    var parts = (Array.isArray(local) ? local : []).filter(function (p) { return p && p.root; }).map(function (p) {
+      var words = LOCAL_WORDS[p.name];
+      return words ? words + " in " + String(p.root) : String(p.name || "") + " in " + String(p.root);
+    });
+    if (!parts.length) return "";
+    var tail = parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0];
+    return "On this machine, a batch on the new places " + tail + ".";
   }
 
   var helpers = { esc: esc, initialsSeed: initialsSeed, addBody: addBody, cardHtml: cardHtml, finishedHtml: finishedHtml,
-                  switchLine: switchLine, INITIALS_RE: INITIALS_RE };
+                  switchLine: switchLine, localLine: localLine, INITIALS_RE: INITIALS_RE };
   if (typeof module === "object" && module && module.exports) module.exports = helpers;
   if (typeof window === "undefined") return;
 
@@ -123,7 +138,7 @@
 
   register("stores", function (ctx) {
     var el = {
-      settingsError: ctx.q("st-settings-error"), switchLine: ctx.q("st-switch-line"), sw: ctx.q("st-switch"),
+      settingsError: ctx.q("st-settings-error"), switchLine: ctx.q("st-switch-line"), localLine: ctx.q("st-local-line"), sw: ctx.q("st-switch"),
       swGo: ctx.q("st-switch-go"), cardsError: ctx.q("st-cards-error"), cards: ctx.q("st-cards"),
       finishedLine: ctx.q("st-finished-line"), finished: ctx.q("st-finished"), share: ctx.q("st-share"),
       reserve: ctx.q("st-reserve"), role: ctx.q("st-role"), initials: ctx.q("st-initials"), addGo: ctx.q("st-add-go"),
@@ -155,6 +170,8 @@
       st.version = settings.layout_version_for_new_batches === 2 ? 2 : 1;
       el.sw.checked = st.version === 2;
       el.switchLine.textContent = data.settings_error ? "" : switchLine(st.version);
+      el.localLine.textContent = data.settings_error ? "" : localLine(data.local);
+      el.localLine.hidden = !el.localLine.textContent;
       var places = {};
       (data.places || []).forEach(function (p) { places[p.name] = p; });
       var readings = {};
@@ -221,7 +238,7 @@
       var who = ctx.initials(el.result);
       if (!who) return;
       var version = el.sw.checked ? 2 : 1;
-      ctx.confirmDialog({ title: version === 2 ? "New batches on the new places" : "New batches on today's places", okLabel: "Save",
+      ctx.confirmDialog({ title: version === 2 ? "New batches on the new places" : "New batches on the old places", okLabel: "Save",
                           lines: [switchLine(version), "Batches already made keep the places their records name."] }).then(function (ok) {
         if (ok) post("/api/stores/switch", { layout_version: version, initials: who, confirm: true });
         else el.sw.checked = st.version === 2;

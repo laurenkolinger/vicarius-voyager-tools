@@ -7,7 +7,7 @@ Purpose: The Stores pane of the Atlas control panel: the store settings of the
          place, the finished list in fill order with the place now receiving
          closings marked, Add place, the status of a place, and the switch
          that decides whether new batches use the new places (layout 2) or
-         today's places (layout 1). Admin mode only.
+         the old places (layout 1). Admin mode only.
 Inputs:  the store settings file places3d.json, read and written only through
          the path library layout3d (load_settings, save_settings,
          store_places, store_estimate_gb, Place); the driver's store readings
@@ -51,7 +51,8 @@ PANE = {
     "key": "stores", "title": "Stores", "template": "voyager_tools/panes_stores.html", "admin": True,
     "script": "vt_stores.js",
     "tip": ("Show the shared folders that hold working copies, finished seasons and products, their room, "
-            "add a place, and switch new batches to the new places."),
+            "add a place, and switch new batches to the new places. VICARIUS takes the server folders of every "
+            "new batch from here, never from the Shelf folder of Driver settings."),
 }
 URL_STATE = "/api/stores"
 URL_PLACE = "/api/stores/place"
@@ -64,6 +65,7 @@ LAYOUT_NEW = 2
 SETTABLE_STATUSES = ("active", "read_only")
 STATUS_ACTIVE = "active"
 PLACES_SECTION = "places"
+LOCAL_SECTION = "local"   # layout3d.LOCAL_SECTION: the folders on this machine
 SERVER_KIND = "server"
 WRITE_TEST_PASSED = "passed"
 # A share as DSM names it and the path library accepts it (layout3d _SHARE): a letter or digit first, then
@@ -275,6 +277,16 @@ def _plain(exc: Exception, candidate: str, source: str) -> str:
     return str(exc).replace(candidate, source).strip()
 
 
+def local_places(settings) -> list[dict]:
+    """The local places of the settings (the folders on this machine a batch on the new places works in), in file order.
+
+    Example: [{"name": "tear_processing", "root": "/mnt/tear/3d/processing", "status": "active",
+    "reserve_gb": 200}, {"name": "tear_analysis", ...}].
+    """
+    return [{"name": p.name, "root": p.root, "status": p.status, "reserve_gb": p.reserve_gb}
+            for p in settings.places if getattr(p, "group", None) == LOCAL_SECTION]
+
+
 def _server_places(settings) -> list:
     """The server places of the places section, in file order (local, raw video and old places are not offered)."""
     return [p for p in settings.places
@@ -354,7 +366,7 @@ def _state(host) -> dict:
     """The pane's model: the settings, the driver's cards and the finished list."""
     layout = deps.layout()
     out = {"settings_error": None, "cards": [], "reports": [], "cards_error": None, "finished": [],
-           "finished_line": "", "places": [], "stores": {}, "settings": {}, "read_at": deps.now_iso()}
+           "finished_line": "", "places": [], "local": [], "stores": {}, "settings": {}, "read_at": deps.now_iso()}
     try:
         cards = _driver(host, "stores")
     except StoresError as exc:
@@ -376,6 +388,7 @@ def _state(host) -> dict:
     out["places"] = [{"name": p.name, "share": p.share, "root": p.root, "status": p.status,
                       "reserve_gb": p.reserve_gb, "roles": list(getattr(p, "roles", ()))}
                      for p in _server_places(settings)]
+    out["local"] = local_places(settings)
     out["stores"] = {role: [p.name for p in layout.store_places(settings, role)] for role in SERVER_ROLES}
     out["estimates_gb"] = {role: layout.store_estimate_gb(settings, role) for role in SERVER_ROLES}
     out["finished"], out["finished_line"] = finished_list(layout, settings, _readings_by_place(cards))
@@ -426,7 +439,7 @@ def _role(value) -> str:
 def _layout_version(value) -> int:
     """1 or 2 as a whole number; a bool, text or a float is refused."""
     if isinstance(value, bool) or not isinstance(value, int) or value not in LAYOUT_VERSIONS:
-        raise StoresError("The layout version must be 1 (today's places) or 2 (the new places).")
+        raise StoresError("The layout version must be 1 (the old places) or 2 (the new places).")
     return value
 
 
@@ -496,7 +509,7 @@ def _require_working_ready(host, layout, settings) -> None:
     """Refuse the switch to 2 while the working list is empty or its first active place lacks a passed write test."""
     working = [p for p in layout.store_places(settings, ROLE_WORKING) if p.status == STATUS_ACTIVE]
     if not working:
-        raise StoresError("The working list names no active place, so new batches stay on today's places.",
+        raise StoresError("The working list names no active place, so new batches stay on the old places.",
                           HTTP_CONFLICT)
     place = working[0]
     cards = _driver(host, "stores")
@@ -504,7 +517,7 @@ def _require_working_ready(host, layout, settings) -> None:
     result = _value(reading, "write_test") if reading is not None else None
     if result != WRITE_TEST_PASSED:
         last = f"its last write test {result}" if result else "no write test on record"
-        raise StoresError(f"The working place {place.share} has {last}, so new batches stay on today's places; "
+        raise StoresError(f"The working place {place.share} has {last}, so new batches stay on the old places; "
                           "the driver runs the test when the place is read.", HTTP_CONFLICT)
 
 
@@ -641,11 +654,11 @@ def api_switch():
     except StoresError:
         if version == LAYOUT_NEW:
             raise
-        records = []   # back to today's places never waits on an unreadable driver: it is the safe direction
+        records = []   # back to the old places never waits on an unreadable driver: it is the safe direction
     refuse_recent_unversioned(records, deps.now_iso())
     if version == LAYOUT_NEW:
         _require_working_ready(host, layout, settings)
-    words = "the new places" if version == LAYOUT_NEW else "today's places"
+    words = "the new places" if version == LAYOUT_NEW else "the old places"
     if settings.layout_version_for_new_batches == version:
         return jsonify({"ok": True, "layout_version": version, "changed": False,
                         "line": f"New batches already use {words}."})

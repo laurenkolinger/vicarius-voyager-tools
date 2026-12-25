@@ -26,11 +26,12 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 CLONE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CLONE))
 
-from voyagertools import v1runs  # noqa: E402
+from voyagertools import stores_pane, v1runs  # noqa: E402
 
 TEMPLATES = CLONE / "templates" / "voyager_tools"
 STATIC = CLONE / "static"
@@ -281,6 +282,57 @@ class ManualEditWords(unittest.TestCase):
         self.assertIn("from the edit bench to the server one after another", page)
         self.assertIn("what happens to its server copy", page)
         self.assertNotIn("to the Shelf", page)
+
+
+class StoresPane(unittest.TestCase):
+    """The Stores pane names this machine's places beside the server stores and says the old places, not today's."""
+
+    @staticmethod
+    def place(name, group, root, kind="local", status="active", reserve_gb=200):
+        """A stand-in for one layout3d Place."""
+        return SimpleNamespace(name=name, group=group, root=root, kind=kind, status=status, reserve_gb=reserve_gb)
+
+    def test_local_places_lists_only_the_local_section_in_file_order(self):
+        settings = SimpleNamespace(places=(
+            self.place("tear_processing", "local", "/mnt/tear/3d/processing"),
+            self.place("tcrmp_3d_working", "places", "/volume1/TCRMP_3D_working", kind="server"),
+            self.place("tear_analysis", "local", "/mnt/tear/3d/analysis", reserve_gb=150),
+            self.place("old_shelf", "old_places", "/volume5/Archive10_20TB/driver_deposits", kind="server")))
+        self.assertEqual(stores_pane.local_places(settings), [
+            {"name": "tear_processing", "root": "/mnt/tear/3d/processing", "status": "active", "reserve_gb": 200},
+            {"name": "tear_analysis", "root": "/mnt/tear/3d/analysis", "status": "active", "reserve_gb": 150}])
+
+    def test_local_places_of_settings_without_any(self):
+        self.assertEqual(stores_pane.local_places(SimpleNamespace(places=())), [])
+        self.assertEqual(stores_pane.local_places(SimpleNamespace(places=(
+            self.place("x", "places", "/volume1/x", kind="server"),))), [])
+
+    @unittest.skipUnless(NODE, "node is not installed on this box")
+    def test_the_local_line_names_each_root_and_escapes_hostile_text(self):
+        out = node(STATIC / "vt_stores.js",
+                   "return [h.localLine([{name: 'tear_processing', root: '/mnt/tear/3d/processing'}, "
+                   "{name: 'tear_analysis', root: '/mnt/tear/3d/analysis'}]), h.localLine([]), h.localLine(null), "
+                   "h.localLine([{name: 'odd', root: " + json.dumps(HOSTILE) + "}])];")
+        self.assertEqual(out[0], "On this machine, a batch on the new places builds and edits in "
+                                 "/mnt/tear/3d/processing and analyses in /mnt/tear/3d/analysis.")
+        self.assertEqual(out[1:3], ["", ""])
+        self.assertIn("odd", out[3])
+        self.assertIn(HOSTILE, out[3])   # a text line: the pane writes it with textContent, never innerHTML
+
+    def test_the_pane_writes_the_local_line_as_text(self):
+        script = (STATIC / "vt_stores.js").read_text(encoding="utf-8")
+        self.assertIn("el.localLine.textContent = data.settings_error ? \"\" : localLine(data.local);", script)
+        self.assertIn('data-vt="st-local-line"', text(TEMPLATES / "panes_stores.html"))
+
+    def test_the_switch_words_say_the_old_places(self):
+        for path in (STATIC / "vt_stores.js", CLONE / "voyagertools" / "stores_pane.py"):
+            body = path.read_text(encoding="utf-8")
+            self.assertNotIn("today's places", body, path.name)
+        self.assertIn('"New batches use the old places."', (STATIC / "vt_stores.js").read_text(encoding="utf-8"))
+
+    def test_the_tab_says_new_batches_take_their_server_folders_here(self):
+        self.assertIn("VICARIUS takes the server folders of every new batch from here, never from the Shelf folder "
+                      "of Driver settings.", stores_pane.PANE["tip"])
 
 
 if __name__ == "__main__":
