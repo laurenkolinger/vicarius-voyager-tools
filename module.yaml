@@ -7,8 +7,8 @@
 # desktop (atlas processing order, camera model, prompts doc, review queue,
 # uploads, timelines, manual edit settings, Shelf copy, clean manual edit run,
 # Voyager run settings, Voyager 1 batch, parameter defaults, rewind, spot
-# redo, clean workbench, module locks, module details, appearance, driver
-# settings, GPU ladder, settings history), served as a native blueprint inside
+# redo, clean old stage folders, stores, module locks, module details,
+# appearance, driver settings, GPU ladder, settings history), served as a native blueprint inside
 # the desktop host. Spec: section 7 of
 # /mnt/rip/vicarius_drive/docs/superpowers/specs/2026-09-03-voyager-program-design.md
 # ==============================================================================
@@ -19,7 +19,7 @@ tags: ["3D", "TCRMP"]
 hidden: false
 hidden_reason: ""
 version: "0.7.0"
-description: "The restricted settings and tools of the atlas, the Voyager runs, the manual edit and the desktop: the processing order, the running Voyager 1 batch (flush a transect, move the queue, change the batch Shelf), the camera model per season, the manual edit settings and the Shelf copy setting, the Voyager run switches, the parameter defaults in voyagerparams, rewind and spot redo, clean workbench and clean manual edit run, the manual edit review queue, uploads and timelines, the driver settings (space floors, Shelf folder, video time limit), the GPU ladder, module locks, module details, the desktop appearance, and the settings history."
+description: "The restricted settings and tools of the atlas, the Voyager runs, the manual edit and the desktop: the processing order, the running Voyager 1 batch (flush a transect, move the queue, change the Shelf of a batch on the old places), the camera model per season, the manual edit settings and the Shelf copy setting, the Voyager run switches, the parameter defaults in voyagerparams, rewind and spot redo, the stores of the new places, clean old stage folders and clean manual edit run, the manual edit review queue, uploads and timelines, the driver settings (space floors, the Shelf folder of batches on the old places, video time limit), the GPU ladder, module locks, module details, the desktop appearance, and the settings history."
 author: "Lauren Olinger"
 created: "2026-09-04"
 
@@ -103,7 +103,7 @@ notes: |
   review_queue.py and timelines.py add the Review queue and Timelines routes
   and the figures behind them; v1runs.py models the Voyager 1 batch pane and
   driver_client.py calls the driver (VOX) on port 5093, which does every
-  flush, queue move and batch Shelf change. static/vt_settings.js holds the
+  flush, queue move and Shelf change of a batch on the old places. static/vt_settings.js holds the
   settings, desktop and history panes, which call the desktop's own
   /api/settings routes (vicarius_ui_os/settings_views.py); static/vt_review.js,
   vt_uploads.js, vt_timelines.js and vt_v1runs.js draw the Review queue,

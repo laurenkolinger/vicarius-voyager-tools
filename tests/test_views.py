@@ -781,7 +781,8 @@ class WorkbenchRoutes(ToolsCase):
         views.deps.workbench_roots = lambda: []
         r = self.client.get("/voyager-tools/api/workbench")
         self.assertEqual(r.status_code, 200)
-        self.assertIn("No Workbench root", r.get_json()["problems"][0])
+        self.assertEqual(r.get_json()["problems"],
+                         ["No old stage folder is configured in the driver's config/nas.yaml (defaults.workbench_root)."])
 
 
 class ManualEditRoutes(ToolsCase):

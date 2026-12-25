@@ -101,6 +101,7 @@ STATIC_DIR = CLONE_ROOT / "static"
 VICARIUS_ROOT = Path(os.environ.get("VICARIUS_ROOT") or "/mnt/rip/vicarius_drive/vicarius")
 DRIVE_ROOT = VICARIUS_ROOT.parent
 REGISTRY_LIB_DIR = VICARIUS_ROOT / "_METADATA" / "3d"
+LAYOUT_MODULE = "layout3d"  # the path library in REGISTRY_LIB_DIR, which alone reads places3d.json
 MANUAL_EDIT_CLONE = VICARIUS_ROOT / "modules" / "manual_edit" / "github_repo"
 REGISTRY_TOOLS_DIR = REGISTRY_LIB_DIR / "tools"
 # The manual edit module's blueprint name: only an app that mounts it runs
@@ -433,6 +434,29 @@ def _site_name_default(code) -> str:
     return ""
 
 
+def _layout_module():
+    """The path library layout3d, imported from the registry folder (REGISTRY_LIB_DIR), as the Stores pane does."""
+    path = str(REGISTRY_LIB_DIR)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    return importlib.import_module(LAYOUT_MODULE)
+
+
+def _place_share_default(name) -> str:
+    """The shared folder's name of the store place `name` in places3d.json; "" when the place or the file cannot be read.
+
+    The Voyager 1 batch line then shows the place name itself, so a settings file that does not read only
+    changes the words of that line.
+    """
+    if not isinstance(name, str) or not name:
+        return ""
+    layout = _layout_module()
+    try:
+        return layout.place_named(layout.load_settings(), name).share or ""
+    except (layout.LayoutError, OSError, ValueError):
+        return ""
+
+
 def _record_setting_refused(phase, key, old_version, new_version, by, reason) -> str:
     """The default record_setting: a host with no settings history refuses every parameter save."""
     raise RuntimeError(PARAMS_HISTORY_ONLY_ON_DESKTOP)
@@ -450,7 +474,8 @@ class Deps:
     label, out_dir) -> result document; stage_layout() -> {"excluded",
     "voyager2_stage"}, the roots the Workbench walk skips and the Voyager 2
     stage; archive_shelf_output(dest) -> the renamed Shelf folder or None;
-    site_name(code) -> str;
+    site_name(code) -> str; place_share(name) -> str, the shared folder's
+    name of a store place in places3d.json ("" when unknown);
     prompts_doc() -> Path; now_iso() -> str; record_setting(phase, key,
     old_version, new_version, by, reason) -> the recorded time, the
     settings history line of a parameter save (the desktop wires
@@ -485,6 +510,7 @@ class Deps:
         self.stage_layout: Callable[[], dict] = _stage_layout_default
         self.archive_shelf_output: Callable[[str], str | None] = _archive_shelf_output_default
         self.site_name: Callable[[str], str] = _site_name_default
+        self.place_share: Callable[[str], str] = _place_share_default
         self.prompts_doc: Callable[[], Path] = lambda: PROMPTS_DOC
         self.now_iso: Callable[[], str] = lambda: datetime.now(AST).isoformat(timespec="seconds")
         self.record_setting: Callable[..., str] = _record_setting_refused
@@ -924,12 +950,13 @@ def api_scale_backfill_apply():
 @voyager_tools_bp.route("/api/workbench", methods=["GET"])
 @guarded
 def api_workbench():
-    """Every processing folder under the Workbench roots with its Shelf comparison."""
+    """Every processing folder under the old stage folders (the Workbench roots) with its Shelf comparison."""
     registry = deps.registry()
     roots = deps.workbench_roots()
     if not roots:
         return jsonify({"roots": [], "folders": [], "excluded": [], "voyager2_stage": None,
-                        "problems": ["No Workbench root is configured in the Carousel's nas.yaml."]})
+                        "problems": ["No old stage folder is configured in the driver's config/nas.yaml "
+                                     "(defaults.workbench_root)."]})
     layout = deps.stage_layout()
     rows = registry.load()
     result = clean_workbench.plan(roots, rows, deps.local_snapshot, deps.remote_snapshot, registry.run_is_live,
@@ -1734,7 +1761,7 @@ def _move_target(value):
 @guarded
 def api_v1runs():
     """The Voyager 1 batch and its turns, as the pane draws them (the driver's status through v1runs.build_model)."""
-    model = v1runs.build_model(_driver_call("status"), deps.site_name)
+    model = v1runs.build_model(_driver_call("status"), deps.site_name, deps.place_share)
     model["read_at"] = deps.now_iso()
     return jsonify(model)
 

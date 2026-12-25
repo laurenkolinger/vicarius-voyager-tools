@@ -300,7 +300,7 @@ class SidecarReview(ReviewCase):
         check(results, 'manual_edit_cache_bust', JSON.stringify(versions) === '["__MEV__"]', JSON.stringify(versions));
         check(results, 'uploading_chip', !!part('state').querySelector('.chip.stage-upload'));
         check(results, 'closed_form', act('record').disabled && act('open').disabled && fld('report').disabled);
-        check(results, 'state_chip', part('state').textContent === 'uploading to the Shelf', part('state').textContent);
+        check(results, 'state_chip', part('state').textContent === 'uploading to the server', part('state').textContent);
         check(results, 'line', /^Marked for upload by LO at \d{4}-\d{2}-\d{2} \d{2}:\d{2} AST\.$/.test(line()), line());
         check(results, 'remembered_for_the_session', sessionStorage.getItem('vt.initials') === 'LO' &&
               localStorage.getItem('vt.initials') === null, String(localStorage.getItem('vt.initials')));
@@ -470,7 +470,7 @@ class SidecarReview(ReviewCase):
               window.__DECISIONS__[0].upload_id === null, JSON.stringify(window.__DECISIONS__));
         setDossier([{ body: { dossier: __UPLOADING__ } }]);
         await mountFresh();
-        check(results, 'uploading_no_back', !act('back') && part('decision').textContent.indexOf('uploading to the Shelf') !== -1);
+        check(results, 'uploading_no_back', !act('back') && part('decision').textContent.indexOf('uploading to the server') !== -1);
         setDossier([{ body: { dossier: __MARKED__ } }]);
         window.__ROUTES__['POST ' + PROJECT + '/back-to-review'] = [{ status: 409, body: { message: 'An upload set holds MRS_T2_2023_2024.psx now.' } }];
         await mountFresh();

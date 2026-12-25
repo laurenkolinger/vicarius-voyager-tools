@@ -1,6 +1,6 @@
 # voyager_tools: glossary
 
-Last updated: 2026-10-29 (LO)
+Last updated: 2026-12-25 (LO)
 
 This file is the vocabulary of the `voyager_tools` module: the words its code, UI, docs and log rows use for the things it handles, one meaning each. Agents read it before naming anything in this clone. The platform glossary at `/mnt/rip/vicarius_drive/CONTEXT.md` covers the terms every module shares, the TCRMP 3D registry glossary at `/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/CONTEXT.md` covers the registry's own words (timepoint, readable id, stage, run state, manual edit status, processing location), and `/mnt/rip/vicarius_drive/CONTEXT-MAP.md` indexes every glossary on the drive. Format rules for all of them are in `/mnt/rip/vicarius_drive/docs/agents/domain.md`.
 
@@ -15,7 +15,7 @@ One entry of the panel's grouped list (Records, Manual edit, Voyager, Desktop, H
 _Avoid_: tab, panel (the panel is the whole window)
 
 **Tool**:
-One of the eight panes that act on the registry or the disks: Atlas edit, Clean workbench, Clean manual edit run, Rewind, Spot redo, Prompts doc, Parameter defaults, Camera model. Every tool reads through the library that owns its file and writes with the actor `voyager_tools:<INITIALS>`.
+One of the eight panes that act on the registry or the disks: Atlas edit, Clean old stage folders, Clean manual edit run, Rewind, Spot redo, Prompts doc, Parameter defaults, Camera model. Every tool reads through the library that owns its file and writes with the actor `voyager_tools:<INITIALS>`.
 
 **Settings pane**:
 A pane that edits one settings file through the desktop's write path for it (`/api/settings/<store>`): Manual edit settings, Shelf copy, Voyager run settings, Driver settings. Every save appends one settings history line per changed setting.
@@ -24,7 +24,7 @@ A pane that edits one settings file through the desktop's write path for it (`/a
 `/mnt/rip/vicarius_drive/vicarius/_METADATA/settings_history.csv`, one line per changed setting: when, who, which store and key, the old and new value as JSON text, and the reason. Written only by the desktop, never rewritten.
 
 **Upload set**:
-The manual edit module's list of transects, possibly from several manual edit projects, uploaded to the Shelf one after another under one progress record (`UP-<YYYYMMDD>-<HHMMSS>-<initials>`). The Uploads pane starts one from the transects marked for re-upload and reopens any set of the last 7 days in the editor's own progress window; a set keeps running after admin mode ends, anyone may watch it and only an admin may stop it.
+The manual edit module's list of transects, possibly from several manual edit projects, uploaded to the server one after another (each over its working copy in the working store, or to the Shelf for a build made on the old places) under one progress record (`UP-<YYYYMMDD>-<HHMMSS>-<initials>`). The Uploads pane starts one from the transects marked for re-upload and reopens any set of the last 7 days in the editor's own progress window; a set keeps running after admin mode ends, anyone may watch it and only an admin may stop it.
 _Avoid_: batch (a batch is a driver's group of Voyager turns), upload job
 
 **Timeline**:
@@ -46,7 +46,7 @@ _Avoid_: dev mode
 ## Voyager 1 batch
 
 **Batch**:
-The driver's list of transects Voyager 1 builds one after another, with one Shelf folder. The pane reads it from the driver's status and never writes it.
+The driver's list of transects Voyager 1 builds one after another. A batch on the new places (the driver records `layout_version` 2) deposits into the working store its store plan names; a batch on the old places has one Shelf folder. The pane reads it from the driver's status and never writes it.
 _Avoid_: queue (the queue is the pending turns of a batch), job
 
 **Turn**:
@@ -54,7 +54,7 @@ One transect of a batch with its four videos, numbered in the order the batch wa
 _Avoid_: run, task
 
 **Flush**:
-Giving up one transect: the driver ends its build, puts its videos back on their Archive record with the build cells cleared, deletes the turn's Workbench folder and marks the turn flushed with who, when and why. All or nothing for the transect, so a video that had finished is lost with it. Optionally the transect goes back at the end of the queue and the batch carries on with the next one. The driver also flushes a video built for more than the time limit by itself.
+Giving up one transect: the driver ends its build, puts its videos back on their Archive record with the build cells cleared, deletes the turn's folder on this machine (under `/mnt/tear/3d/processing/voyager1` for a batch on the new places, the Workbench for an older one) and marks the turn flushed with who, when and why. All or nothing for the transect, so a video that had finished is lost with it. Optionally the transect goes back at the end of the queue and the batch carries on with the next one. The driver also flushes a video built for more than the time limit by itself.
 _Avoid_: reset, scrap (scrap gives up a whole paused batch), delete
 
 **Time limit**:
@@ -64,7 +64,11 @@ The most hours the driver lets one video be built for (`voyager1_video_time_limi
 A turn the driver lists as running while the turn's own build process (the Metashape run the driver started for that turn) is no longer alive. The driver reports it per turn as `job_alive`; a driver that sends none leaves the pane to read the engine's state instead. Flush clears it.
 
 **Batch Shelf**:
-The NAS folder the running batch deposits finished transects into. The pane changes it for the turns not yet deposited; transects already on the Shelf stay where they are.
+The server folder a batch on the old places deposits finished transects into. The pane changes it for the turns not yet deposited; transects already on the Shelf stay where they are. A batch on the new places has none, and the pane shows its working store instead.
+
+**New places, old places**:
+Where a batch's folders are, fixed when the batch is made by the switch in the Stores pane (`layout_version_for_new_batches` in `/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/places3d.json`). The new places are the local folders on this machine (`/mnt/tear/3d/processing` and `/mnt/tear/3d/analysis`) and the server stores (working, finished, products), all set in the Stores pane and reached only through the path library `/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/layout3d.py`. The old places are the Workbench (`/mnt/rip/driver_staging`) and the Shelf folders, which the Driver settings and Manual edit settings panes still set for batches and projects recorded on them.
+_Avoid_: today's places, layout 1 and layout 2 in text a person reads
 
 ## The processing order
 
@@ -83,7 +87,9 @@ A row Voyager 1 has touched (`step1_status` set, or a stage that is not blank, d
 The state of a processing order every line of which carries `locked_at` and `locked_by`; `set_processing_order` refuses until Unlock clears the stamps. The confirm names the count and the first and last ids.
 _Avoid_: freeze, lock (the module lock and the processing lock are different things)
 
-## The Workbench and the edit bench
+## The old stage folders and the edit bench
+
+The Clean old stage folders pane reads only the old places on the rip drive; nothing in the panel clears the new local folders under `/mnt/tear/3d/processing`.
 
 **Workbench candidate**:
 A Voyager 1 processing folder (`{SITE}_{T#}_3D`) found at most four levels under a Workbench root (`defaults.workbench_root` in the driver's `config/nas.yaml`) and outside every excluded root. It is deletable only when its registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name and size.

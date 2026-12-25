@@ -64,7 +64,7 @@
   var LINE_ARCHIVE = "Archive the Shelf copy: before each upload the Shelf folder is renamed to <folder>_voy1_archive, or a name with the edit round when an earlier archive holds that one, and kept.";
   var TIP_RELOAD = "Read the stored values again to see whether the save happened.";
   var LINE_BAD_DAY = "Type the first day as YYYY-MM-DD, for example 2026-09-27.";
-  var LINE_SHELF_FIELD_TIP = "Pick whether an upload keeps the pre-edit Shelf folder or replaces it; a retry keeps the mode its first attempt used. VICARIUS asks for a reason and a confirmation for either change.";
+  var LINE_SHELF_FIELD_TIP = "Pick whether the upload of an edited build on the Shelf keeps the pre-edit Shelf folder or replaces it; a retry keeps the mode its first attempt used. VICARIUS asks for a reason and a confirmation for either change.";
 
   /* ---- pure helpers (exported to node) ------------------------------------ */
 

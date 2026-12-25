@@ -265,7 +265,7 @@ class Helpers(unittest.TestCase):
         items = run_node("return h.previewItems(" + json.dumps(preview) + ");")
         text = " ".join(i["text"] for i in items)
         self.assertIn("2 videos go back to their record in the Archive", text)
-        self.assertIn("The Workbench folder /mnt/rip/driver_staging/b/turn006 (381.8 GB) is deleted.", text)
+        self.assertIn("The folder /mnt/rip/driver_staging/b/turn006 on this machine (381.8 GB) is deleted.", text)
         self.assertIn("Finished videos lost with this transect: BIT_T3_2023ann.", text)
         self.assertIn("The running build is ended (2 processes: 11, 12).", text)
         self.assertIn("frozen", text)
@@ -274,7 +274,7 @@ class Helpers(unittest.TestCase):
     def test_preview_of_a_quiet_turn_and_of_a_refusal(self):
         quiet = run_node("return h.previewItems({can_flush: true, rows: [], folder: null, completed_ids: [], live: {job_alive: false, pids: []}});")
         text = " ".join(i["text"] for i in quiet)
-        self.assertIn("There is no Workbench folder to delete.", text)
+        self.assertIn("There is no folder on this machine to delete.", text)
         self.assertIn("No video of this transect had finished.", text)
         self.assertIn("No build process is running.", text)
         self.assertIn("0 videos", text)
@@ -425,7 +425,7 @@ class StaticGuards(unittest.TestCase):
     def test_flush_has_its_own_long_timeout_and_a_shut_form_while_it_runs(self):
         self.assertRegex(self.js, r"FLUSH_TIMEOUT_MS = 900000 \+ MARGIN_MS")
         self.assertRegex(self.js, r'"/api/v1runs/flush", \{ method: "POST", body: body, timeoutMs: FLUSH_TIMEOUT_MS \}')
-        self.assertIn("Flushing turn \" + turn.id + \": ending the build, putting the videos back on their Archive record and deleting the Workbench copy.", self.js)
+        self.assertIn("Flushing turn \" + turn.id + \": ending the build, putting the videos back on their Archive record and deleting its copy on this machine.", self.js)
         self.assertIn("function setFlushing(on)", self.js)
         self.assertIn("if (!res.ok && refusedAnswer(res))", self.js)
         self.assertIn("readAfterTimeout(turn, causeOf(res), (res.data || {}).error)", self.js)
@@ -455,7 +455,7 @@ class StaticGuards(unittest.TestCase):
         self.assertEqual(limits, [str(dc.MAX_REASON_CHARS)] * 2)
 
     def test_the_in_flight_flush_line_is_neutral_not_the_success_style(self):
-        self.assertRegex(self.js, r'Workbench copy\."\), "info"\)')
+        self.assertRegex(self.js, r'copy on this machine\."\), "info"\)')
         driver = (CLONE / "static" / "voyager_tools.js").read_text(encoding="utf-8")
         self.assertIn('kind === "info"', driver)
         css = (CLONE / "static" / "voyager_tools.css").read_text(encoding="utf-8")
@@ -466,7 +466,7 @@ class StaticGuards(unittest.TestCase):
         rule = re.search(r"\.vt-v1-prows \{[^}]*\}", css).group(0)
         self.assertIn("overflow-wrap: anywhere", rule)
         folder = re.search(r"\.vt-v1-flush \.vt-plan p\.count \{[^}]*\}", css).group(0)
-        self.assertIn("overflow-wrap: anywhere", folder)  # the Workbench folder sentence wraps too
+        self.assertIn("overflow-wrap: anywhere", folder)  # the folder on this machine sentence wraps too
 
     def test_context_says_what_build_process_gone_measures(self):
         text = (CLONE / "CONTEXT.md").read_text(encoding="utf-8")
@@ -491,7 +491,7 @@ class StaticGuards(unittest.TestCase):
         self.assertRegex(self.tpl, r'data-vt="v1-table-box"[^>]*hidden')
         self.assertRegex(self.tpl, r'data-vt="v1-shelf-box"[^>]*hidden')
         self.assertIn("el.tableBox.hidden = !st.turns.length;", self.js)
-        self.assertIn("el.shelfBox.hidden = !model.batch;", self.js)
+        self.assertIn("el.shelfBox.hidden = !shelfBoxShown(model.batch);", self.js)
         failure = self.js[self.js.index("if (!res.ok) {\n          st.turns = [];"):self.js.index("render(res.data);")]
         self.assertIn("el.tableBox.hidden = true;", failure)
         self.assertIn("el.shelfBox.hidden = true;", failure)

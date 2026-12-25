@@ -895,7 +895,7 @@
     });
 
     /* ==================================================================== */
-    /* 2. clean workbench                                                    */
+    /* 2. clean old stage folders (the Workbench on the rip drive)           */
     /* ==================================================================== */
     var wbBody = q(root, "wb-body");
     var wbV2Body = q(root, "wb-v2-body");
@@ -906,7 +906,7 @@
     function loadWorkbench() {
       var btn = q(root, "wb-scan");
       busy(btn, true);
-      wbBody.innerHTML = emptyRow("Scanning the Workbench and asking the Shelf for the listing of each folder...");
+      wbBody.innerHTML = emptyRow("Scanning the old stage folders and asking the Shelf for the listing of each folder...");
       wbV2Body.innerHTML = "";
       return api("/api/workbench").then(function (res) {
         busy(btn, false);
@@ -946,11 +946,11 @@
     }
 
     function renderWorkbench(data) {
-      q(root, "wb-roots").textContent = data.roots.length ? "Workbench roots: " + data.roots.join(", ") : "No Workbench root configured.";
+      q(root, "wb-roots").textContent = data.roots.length ? "Old stage folders: " + data.roots.join(", ") : "No old stage folder is configured.";
       q(root, "wb-excluded").textContent = (data.excluded || []).length
         ? "Never scanned: " + data.excluded.map(function (e) { return e.label + " " + e.path; }).join(", ") + "." : "";
       q(root, "wb-problems").innerHTML = problemsHtml(data.problems);
-      wbBody.innerHTML = data.folders.map(function (f) { return folderRow(f); }).join("") || emptyRow("No processing folder under the Workbench roots.");
+      wbBody.innerHTML = data.folders.map(function (f) { return folderRow(f); }).join("") || emptyRow("No processing folder in the old stage folders.");
       var stage = data.voyager2_stage;
       q(root, "wb-v2-root").textContent = stage ? "Voyager 2 stage: " + stage.root : "No Voyager 2 stage is configured.";
       q(root, "wb-v2-problems").innerHTML = stage ? problemsHtml(stage.problems) : "";
@@ -1077,7 +1077,7 @@
       confirmDialog({
         title: "Cancel and prune the manual edit project",
         lines: ["Cancel project " + jobId + " with " + rows + " row" + (rows === "1" ? "" : "s") + ".",
-                "VICARIUS puts each row still at editing back to awaiting with its Shelf location. " + removesLine(job)]
+                "VICARIUS puts each row still at editing back to awaiting with its location on the server. " + removesLine(job)]
           .concat(job.prune_kept),
         okLabel: "Cancel and prune",
         cancelLabel: "Keep the project"
@@ -1564,7 +1564,7 @@
     /* boot                                                                  */
     /* ==================================================================== */
     var loaders = {
-      order: loadOrder, workbench: function () { /* on demand: the scan asks the NAS */ q(root, "wb-roots").textContent = "Press Scan the Workbench to list the folders and compare them to the Shelf."; },
+      order: loadOrder, workbench: function () { /* on demand: the scan asks the NAS */ q(root, "wb-roots").textContent = "Press Scan old stage folders to list them and compare each to the Shelf."; },
       manual: loadManual, rewind: rewindUi.load, spot: spotUi.load, prompts: loadPrompts, params: loadParams, seasons: loadSeasons
     };
 
