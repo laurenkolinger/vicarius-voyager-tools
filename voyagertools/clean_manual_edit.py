@@ -92,7 +92,8 @@ def bench_fence(layout, settings, places_error: str = "") -> Callable[[Mapping, 
             return f"{folder!r} cannot be shown to be on this project's own bench: {str(exc).rstrip('.')}."
         recorded = job.get("edit_bench")
         if not isinstance(recorded, str) or cw._norm(recorded) != bench:
-            return f"The project records its bench as {recorded!r}, but the places settings give {bench}."
+            shown = recorded if isinstance(recorded, str) and recorded.strip() else repr(recorded)
+            return f"The project records its bench as {shown}, but the places settings give {bench}."
         names = {posixpath.join(bench, name + cw.PROJECT_SUFFIX) for name in _job_transects(job)}
         if asked not in names:
             return (f"{asked} is not a folder of this project's own bench {bench}; the prune removes only "
