@@ -515,13 +515,27 @@ def api_state():
     return jsonify(_state(_host()))
 
 
-def api_add_place():
-    """POST {share, reserve_gb, role, initials, confirm}: find the share's volume, test it, then save it at the end of the role's list."""
-    host = _host()
-    body = host._json_body()
-    host._confirmed(body)
-    initials = host._initials(body)
-    share, reserve, role = _share(body.get("share")), _reserve_gb(body.get("reserve_gb")), _role(body.get("role"))
+def add_place(share_value, reserve_value, role_value, initials: str, *, dry_run: bool = False) -> dict:
+    """Find the share's volume, test it, then save it at the end of the role's list.
+
+    The one path by which a place enters the store settings: the Add place
+    route and the terminal command (voyagertools/stores_cli.py) both call it.
+
+    Parameters:
+        share_value: the shared folder's name as DSM shows it.
+        reserve_value: the room in GB VICARIUS always leaves free on it.
+        role_value: "working", "finished" or "products".
+        initials: the validated, upper-cased initials the save is signed with.
+        dry_run: True stops after the volume is found: nothing is tested on the server and nothing is saved.
+    Returns:
+        {"ok", "place", "share", "root", "role", "position", "line"}; a dry run answers "ok" False with the
+        position the place would take.
+    Raises:
+        StoresError: a bad value (400), an unknown share (404), a share already a place, a refused or failed
+        write test, or a refusal of the path library (409); a storage server that cannot be reached or has no
+        login (500, 502); nothing is saved in any of these.
+    """
+    share, reserve, role = _share(share_value), _reserve_gb(reserve_value), _role(role_value)
     name = _place_name(share)
     layout = deps.layout()
     settings = _load(layout)
@@ -530,6 +544,11 @@ def api_add_place():
             raise StoresError(f"{share} is already a place of the store settings, as {place.name}; "
                               f"{LINE_NOT_SAVED}.", HTTP_CONFLICT)
     root = _one_root(share, deps.find_share_roots(share))
+    if dry_run:
+        position = len(layout.store_places(settings, role)) + 1
+        return {"ok": False, "place": name, "share": share, "root": root, "role": role, "position": position,
+                "line": f"{share} is {root} on the storage server; it would take position {position} of the "
+                        f"{role} list with {reserve} GB always left free."}
     candidate = layout.Place(name=name, group=PLACES_SECTION, kind=SERVER_KIND, root=root, share=share,
                              program=settings.program, status=STATUS_ACTIVE, reserve_gb=reserve, vault_label=None,
                              roles=(role,))
@@ -548,10 +567,19 @@ def api_add_place():
     listed = document.setdefault("stores", {}).setdefault(role, {}).setdefault("places", [])
     listed.append(name)
     _save(layout, settings, document, initials)
-    answer = {"ok": True, "place": name, "share": share, "root": root, "role": role, "position": len(listed),
-              "line": f"{share} was added at position {len(listed)} of the {role} list."}
+    return {"ok": True, "place": name, "share": share, "root": root, "role": role, "position": len(listed),
+            "line": f"{share} was added at position {len(listed)} of the {role} list."}
+
+
+def api_add_place():
+    """POST {share, reserve_gb, role, initials, confirm}: find the share's volume, test it, then save it at the end of the role's list."""
+    host = _host()
+    body = host._json_body()
+    host._confirmed(body)
+    initials = host._initials(body)
+    answer = add_place(body.get("share"), body.get("reserve_gb"), body.get("role"), initials)
     try:
-        answer["reading"] = _driver(host, "write_test", name, initials)
+        answer["reading"] = _driver(host, "write_test", answer["place"], initials)
     except StoresError as exc:
         answer["driver_line"] = f"The place is saved; the driver's own write test did not run: {exc}"
     return jsonify(answer)
