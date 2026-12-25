@@ -196,14 +196,17 @@ class RunsFolderCase(tvn.NewPlacesCase):
         path.write_text(json.dumps(record), encoding="utf-8")
         return path
 
-    def assert_scan_held(self, named: str):
-        """The scan answers 200, offers no folder in any section, and names `named` in one hold sentence."""
+    def assert_scan_held(self, named: str, build_listed: bool = True):
+        """The scan answers 200, offers no folder in any section, and names `named` in one hold sentence.
+
+        build_listed False: the build's own record is the unreadable one, so no record names its folder.
+        """
         data = self.scan()
         rows = data["folders"] + data["new_places"]["folders"]
         self.assertTrue(rows, data)
         self.assertEqual([r["path"] for r in rows if r["deletable"]], [], data)
         self.assertIn(str(self.folder), [r["path"] for r in data["folders"]])
-        self.assertIn(self.build.folder, [r["path"] for r in data["new_places"]["folders"]])
+        self.assertEqual(self.build.folder in [r["path"] for r in data["new_places"]["folders"]], build_listed)
         held = [p for p in data["problems"] if HOLD_WORDS in p]
         self.assertEqual(len(held), 1, data["problems"])
         self.assertIn(named, held[0])
@@ -246,7 +249,7 @@ class WrongShapeThroughTheRoutes(RunsFolderCase):
         bad = copy.deepcopy(self.build.batch)
         bad["turns"][0]["select"]["ids"] = 7
         path = self.write_record(bad)
-        self.assert_scan_held(str(path))
+        self.assert_scan_held(str(path), build_listed=False)
         self.assert_click_refused(str(path))
 
 
@@ -417,7 +420,7 @@ class ChosenElsewhere(unittest.TestCase):
         batch["turns"].append(again)
         found = cw.plan_new_builds(self.b.layout, self.b.settings, [batch], self.b.copies,
                                    lambda _p: self.same, lambda _p: self.same, not_live)
-        [folder] = [f for f in found["folders"] if f["path"] == self.b.folder]
+        [folder] = [f for f in found["folders"] if f["path"] == self.b.folder and f["turn_id"] == 1]
         self.assertFalse(folder["deletable"], folder)
         self.assertIn("turn 2", folder["detail"])
 
