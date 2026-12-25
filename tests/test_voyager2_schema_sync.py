@@ -72,8 +72,9 @@ def fixture_values() -> dict:
 def same_default(schema_default, module_value) -> bool:
     """Whether a schema default stands for a module value. A schema string
     that starts with ~/ is a path under the home folder of the account that
-    runs Voyager 2, so it matches an absolute path that ends with the rest."""
-    if isinstance(schema_default, str) and schema_default.startswith(HOME_PREFIX):
+    runs Voyager 2, so it matches itself (the fixture's form) or an absolute
+    path that ends with the rest (the module's own file)."""
+    if isinstance(schema_default, str) and schema_default.startswith(HOME_PREFIX) and module_value != schema_default:
         return (isinstance(module_value, str) and module_value.startswith("/")
                 and module_value.endswith(schema_default[1:]))
     return schema_default == module_value and type(schema_default) is type(module_value)

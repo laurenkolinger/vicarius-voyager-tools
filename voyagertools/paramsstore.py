@@ -74,7 +74,7 @@ GIT_TIMEOUT_S = 120
 
 SCHEMA_TYPES = ("integer", "number", "boolean", "string", "list")
 SCHEMA_ENTRY_FIELDS = ("path", "type", "default", "label", "tooltip", "section", "min", "max",
-                       "min_exclusive", "max_exclusive", "choices", "unit", "hidden", "form_field")
+                       "min_exclusive", "max_exclusive", "choices", "unit", "hidden", "form_field", "nonempty")
 
 AST = timezone(timedelta(hours=-4))
 
@@ -364,12 +364,26 @@ def _type_ok(kind: str, value: Any) -> bool:
     return False
 
 
+def _blank(kind: str, value: Any) -> bool:
+    """Whether a value breaks the nonempty rule: a string with no character
+    other than white space, or a list with an item that is not such a string."""
+    if kind == "string":
+        return not value.strip()
+    if kind == "list":
+        return not all(isinstance(item, str) and item.strip() for item in value)
+    return False
+
+
 def check_value(entry: dict, value: Any) -> list[str]:
-    """Problems with one value against one schema entry (type, choices, range)."""
+    """Problems with one value against one schema entry (type, choices, range,
+    and the nonempty rule for strings and lists)."""
     path = entry.get("path", "?")
     kind = entry.get("type", "")
     if not _type_ok(kind, value):
         return [f"{path}: expected {kind}, got {type(value).__name__} {value!r}"]
+    if entry.get("nonempty") and _blank(kind, value):
+        noun = "every item must be text" if kind == "list" else "it must hold text"
+        return [f"{path}: {value!r} is blank; {noun}"]
     problems = []
     if "choices" in entry and value not in entry["choices"]:
         problems.append(f"{path}: {value!r} is not one of {entry['choices']}")
