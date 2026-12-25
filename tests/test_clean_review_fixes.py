@@ -459,6 +459,11 @@ def _docstrings(tree: ast.AST) -> set:
     return docstrings
 
 
+def _fstring_parts(tree: ast.AST) -> set:
+    """The ids of the literal parts of every f-string (their braces are written on purpose, as "{{" and "}}")."""
+    return {id(v) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for v in node.values}
+
+
 def _literal_texts(tree: ast.AST):
     """(line, text, kind) of every string a module builds outside docstrings; an f-string's fields read as "X"."""
     docstrings = _docstrings(tree)
@@ -521,8 +526,9 @@ class RefusalSentences(unittest.TestCase):
         found = []
         for name in SENTENCE_MODULES:
             tree = ast.parse((CLONE / "voyagertools" / name).read_text(encoding="utf-8"))
+            parts = _fstring_parts(tree)
             for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in parts \
                         and node.value.strip().lower() in ("a", "an", "the"):
                     found.append(f"{name}:{node.lineno}: the bare article {node.value!r} is a value")
         self.assertEqual(found, [])
@@ -541,7 +547,7 @@ class RefusalSentences(unittest.TestCase):
                 if constant not in formatted:
                     found.append(f"{name}: {constant} holds a placeholder and is never formatted")
             template_texts = set(templates.values())
-            docstrings = _docstrings(tree)
+            docstrings = _docstrings(tree) | _fstring_parts(tree)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLACEHOLDER.search(node.value) \
                         and node.value not in template_texts and id(node) not in formatted \
