@@ -68,9 +68,22 @@ def not_live(_row):
     return False
 
 
+def sentence_faults(text: str) -> list[str]:
+    """What is wrong with one sentence a person reads: a doubled article, a placeholder left unfilled."""
+    faults = []
+    if DOUBLED_ARTICLE.search(text):
+        faults.append(f"doubled article in {text!r}")
+    if PLACEHOLDER.search(text):
+        faults.append(f"unfilled placeholder in {text!r}")
+    return faults
+
+
 def remember(text: str) -> str:
-    """Keep a sentence a person reads, so the sentence test reads it too."""
+    """Check one sentence a person reads at the moment it is written, and keep it for the sentence tests."""
     SEEN_SENTENCES.append(str(text))
+    faults = sentence_faults(str(text))
+    if faults:
+        raise AssertionError("; ".join(faults))
     return text
 
 
@@ -435,14 +448,20 @@ class UnsafeCellSentence(Base):
         self.assertIn("cannot be read safely", text)
 
 
-def _literal_texts(tree: ast.AST):
-    """(line, text, kind) of every string a module builds outside docstrings; an f-string's fields read as "X"."""
+def _docstrings(tree: ast.AST) -> set:
+    """The ids of the docstring nodes of a module, its classes and its functions."""
     docstrings = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
             first = node.body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
                 docstrings.add(id(first.value))
+    return docstrings
+
+
+def _literal_texts(tree: ast.AST):
+    """(line, text, kind) of every string a module builds outside docstrings; an f-string's fields read as "X"."""
+    docstrings = _docstrings(tree)
     inside_fstring = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
@@ -495,9 +514,21 @@ class RefusalSentences(unittest.TestCase):
                 filled = PLACEHOLDER.sub("X", text)
                 if DOUBLED_ARTICLE.search(filled):
                     found.append(f"{name}:{line}: {text!r}")
-        for text in SEEN_SENTENCES:
-            if DOUBLED_ARTICLE.search(text):
-                found.append(f"written: {text!r}")
+        self.assertEqual(found, [])
+
+    def test_no_sentence_builder_falls_back_to_a_bare_article(self):
+        """A bare "a", "an" or "the" given as a value reads "in the a store" once it is placed in a sentence."""
+        found = []
+        for name in SENTENCE_MODULES:
+            tree = ast.parse((CLONE / "voyagertools" / name).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                        and node.value.strip().lower() in ("a", "an", "the"):
+                    found.append(f"{name}:{node.lineno}: the bare article {node.value!r} is a value")
+        self.assertEqual(found, [])
+
+    def test_every_sentence_these_tests_saw_is_clean(self):
+        found = [fault for text in SEEN_SENTENCES for fault in sentence_faults(text)]
         self.assertEqual(found, [])
 
     def test_no_refusal_sentence_leaves_a_placeholder_unfilled(self):
@@ -510,14 +541,13 @@ class RefusalSentences(unittest.TestCase):
                 if constant not in formatted:
                     found.append(f"{name}: {constant} holds a placeholder and is never formatted")
             template_texts = set(templates.values())
+            docstrings = _docstrings(tree)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str) and PLACEHOLDER.search(node.value) \
                         and node.value not in template_texts and id(node) not in formatted \
+                        and id(node) not in docstrings \
                         and not node.value.startswith(("{", "%")) and " " in node.value:
                     found.append(f"{name}:{node.lineno}: {node.value!r} is a sentence with an unfilled placeholder")
-        for text in SEEN_SENTENCES:
-            if PLACEHOLDER.search(text):
-                found.append(f"written: {text!r}")
         self.assertEqual(found, [])
 
 
