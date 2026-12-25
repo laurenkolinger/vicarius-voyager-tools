@@ -344,9 +344,13 @@ class AddPlace(StoresCase):
 
     def test_hostile_share_text_refused(self):
         before = self.file_bytes()
+        # The last three pass the share pattern, but the place name made from them (lower case) breaks the
+        # library's and the driver's name rule: lower-case letters, digits and underscore, a letter first.
         for share in ("Archive\nB", "..", "../ArchiveB", "Archive/B", "Archive B", "", "   ", "A" * 80,
-                      "Archive\x00B", "-rf", 7, None, ["ArchiveB_TEST"]):
+                      "Archive\x00B", "-rf", 7, None, ["ArchiveB_TEST"], "Archive-11", "Archive.11", "11Archive"):
             with self.subTest(share=share):
+                if isinstance(share, str):
+                    self.found[share] = ["/volume97/" + share]
                 r = self.add(share=share)
                 self.assertEqual(r.status_code, 400, r.get_json())
                 self.assertNotIn("\n", r.get_json()["error"])
@@ -356,6 +360,22 @@ class AddPlace(StoresCase):
                 self.assertEqual(self.add(**over).status_code, 400)
         self.assertEqual(self.tested, [])
         self.assertEqual(self.file_bytes(), before)
+
+    def test_add_place_driver_refusing_the_place_answers_one_sentence(self):
+        """A ValueError from the driver's write test (its own rules on a place) is one sentence, never Flask's 500 page."""
+        before = self.file_bytes()
+
+        def refuses(place):
+            raise ValueError(f"place name {place.name!r} does not match the driver's place name rule")
+        stores_pane.deps.candidate_write_test = refuses
+        r = self.add()
+        self.assertEqual(r.status_code, 409)
+        error = r.get_json()["error"]
+        self.assertIn(NEW_ROOT, error)
+        self.assertIn("nothing was saved", error)
+        self.assertNotIn("\n", error)
+        self.assertEqual(self.file_bytes(), before)
+        self.assertEqual(self.layout.saves, [])
 
     def test_add_place_tells_the_driver_after_saving(self):
         self.assertEqual(self.add().status_code, 200)
@@ -466,6 +486,40 @@ class Switch(StoresCase):
         self.open_records = [{"kind": "batch", "id": "b1", "created_at": "2026-12-25T01:58:00-04:00"},
                              {"kind": "job", "id": "j1", "created_at": "2026-12-25T01:59:50-04:00",
                               "layout_version": 1}]
+        self.assertEqual(self.switch().status_code, 200)
+
+    def test_switch_refused_for_a_batch_stamped_the_driver_way(self):
+        """The driver stamps created_at as 'YYYY-MM-DD HH:MM AST' (driver/state.py ast_now), seconds cut off."""
+        before = self.file_bytes()
+        self.open_records = [{"kind": "voyager1 batch", "id": "batch_d1", "created_at": "2026-12-25 02:00 AST"}]
+        r = self.switch()
+        self.assertEqual(r.status_code, 409, r.get_json())
+        self.assertIn("batch_d1", r.get_json()["error"])
+        # made at 01:59:59 at the latest, 31 s before now: the minute's rounding is covered
+        stores_pane.deps.now_iso = lambda: "2026-12-25T02:00:30-04:00"
+        self.open_records = [{"kind": "voyager1 batch", "id": "batch_d2", "created_at": "2026-12-25 01:59 AST"}]
+        self.assertEqual(self.switch().status_code, 409)
+        self.assertEqual(self.file_bytes(), before)
+        # made at 01:58:59 at the latest, more than a minute before now: no longer in the way
+        self.open_records = [{"kind": "voyager1 batch", "id": "batch_d3", "created_at": "2026-12-25 01:58 AST"}]
+        self.assertEqual(self.switch().status_code, 200)
+
+    def test_switch_refused_while_an_unversioned_record_has_no_readable_time(self):
+        """A record with no layout_version and no time the pane can read holds the switch (fail closed)."""
+        before = self.file_bytes()
+        for record in ({"kind": "voyager2 batch", "id": "batch_n1"},
+                       {"kind": "voyager2 batch", "id": "batch_n2", "created_at": "Christmas morning"},
+                       {"kind": "manual edit job", "id": "job_n3", "created_at": 1766642400},
+                       {"kind": "manual edit job", "id": "job_n4", "created_at": "2026-12-25T02:05:00-04:00"}):
+            with self.subTest(record=record["id"]):
+                self.open_records = [record]
+                r = self.switch()
+                self.assertEqual(r.status_code, 409, r.get_json())
+                self.assertIn(record["id"], r.get_json()["error"])
+                self.assertNotIn("\n", r.get_json()["error"])
+        self.assertEqual(self.file_bytes(), before)
+        # the same records carrying their layout version are no longer in the way
+        self.open_records = [{"kind": "voyager2 batch", "id": "batch_n1", "layout_version": 1}]
         self.assertEqual(self.switch().status_code, 200)
 
     def test_switch_back_to_1_never_waits_on_the_driver(self):
