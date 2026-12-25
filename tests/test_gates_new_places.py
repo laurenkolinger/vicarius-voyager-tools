@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""
+Module: tests/test_gates_new_places.py
+Purpose: The six clearing checks of voyagertools.workbench_gates on a
+         Voyager 1 build of the new places: the folder is placed by the path
+         library and the batch record (never by the old
+         batch_*/turnNNN shape), and its frames are compared with the working
+         copy the copies index gives, not with a Shelf folder. Unreadable
+         places settings refuse; an old build reads as before.
+Inputs:  made-up places and folders in a temporary folder (tests/places_fixture.py), fake readers.
+Outputs: unittest results; every temporary folder is removed in tearDown.
+
+Run from the clone root:
+    /usr/bin/python3 -m unittest tests.test_gates_new_places -v
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+from voyagertools import workbench_gates as wg  # noqa: E402
+import places_fixture as pf  # noqa: E402
+
+HOST = "storage-host"
+
+
+class Gates(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="vt-gn-")
+        self.b = pf.NewBuild(self.tmp)
+        Path(self.b.folder, "SCP_T2_2023_2024.psx").write_text("<document/>", encoding="utf-8")
+        stamp = datetime.fromtimestamp(time.time(), wg.AST).strftime(wg.DEPOSIT_STAMP_FORMAT)
+        self.b.turn["verify"] = {"deposit": {"per_folder": {"SCP_T2_3D": {"passed": True, "mode": "strict",
+                                                                          "checked_at": stamp}}}}
+        self.asked = []
+        frames = wg.local_listing(os.path.join(self.b.folder, "frames"))
+
+        def listing(path):
+            self.asked.append(path)
+            return dict(frames) if path == f"{self.b.working}/frames" else {}
+
+        self.deps = wg.Deps(
+            workbench_root=os.path.join(self.tmp, "rip", "driver_staging"), excluded_roots={}, nas_host=HOST,
+            source_roots=[], running_batch="", rows=[], jobs=[], uploads=[],
+            load_batch=lambda _bid: self.b.batch, nas_listing=listing, nas_sizes=lambda _p: {},
+            nas_project=lambda *_a: None, is_live=lambda _r: False, processes_inside=lambda _p: ([], 0),
+            layout=self.b.layout, places=self.b.settings, list_batch_records=lambda: [self.b.batch],
+            copies=self.b.copies)
+
+    def tearDown(self):
+        self.b.restore_env()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_gate_compares_frames_with_working_copy(self):
+        folder = wg.resolve_folder(self.b.folder, self.deps)
+        self.assertEqual(folder.shelf_path, self.b.working)
+        self.assertEqual(folder.batch_id, pf.BATCH_ID)
+        ok, line = wg.check_frames(folder, self.deps)
+        self.assertTrue(ok)
+        self.assertIn(f"{self.b.working}/frames", self.asked)
+        self.assertIn("match the working copy", line)
+        self.assertNotIn("Shelf", line)
+
+    def test_place_check_names_the_working_copy(self):
+        result = wg.run_checks(self.b.folder, self.deps)
+        key, ok, line = result.results[0]
+        self.assertEqual((key, ok), ("place", True))
+        self.assertIn(f"working copy {self.b.working}", line)
+
+    def test_frame_missing_on_working_copy_fails(self):
+        self.deps.nas_listing = lambda path: self.asked.append(path) or {}
+        folder = wg.resolve_folder(self.b.folder, self.deps)
+        with self.assertRaises(wg.CheckFailed) as caught:
+            wg.check_frames(folder, self.deps)
+        self.assertIn("missing on the working copy", str(caught.exception))
+
+    def test_no_index_line_fails_the_place_check(self):
+        self.deps.copies = []
+        with self.assertRaises(wg.CheckFailed) as caught:
+            wg.resolve_folder(self.b.folder, self.deps)
+        self.assertIn("copies index", str(caught.exception))
+
+    def test_wrong_record_fails_the_place_check(self):
+        self.b.turn["X"] = os.path.join(self.tmp, "elsewhere", "SCP_T2")
+        with self.assertRaises(wg.CheckFailed):
+            wg.resolve_folder(self.b.folder, self.deps)
+
+    def test_running_and_unfinished_refused(self):
+        self.deps.running_batch = pf.BATCH_ID
+        with self.assertRaises(wg.CheckFailed):
+            wg.resolve_folder(self.b.folder, self.deps)
+        self.deps.running_batch = ""
+        self.b.turn["status"] = "running"
+        with self.assertRaises(wg.CheckFailed) as caught:
+            wg.resolve_folder(self.b.folder, self.deps)
+        self.assertIn("not done", str(caught.exception))
+
+    def test_unreadable_settings_refuse(self):
+        self.deps.places = None
+        self.deps.places_error = "file is broken"
+        with self.assertRaises(wg.CheckFailed) as caught:
+            wg.resolve_folder(self.b.folder, self.deps)
+        self.assertIn("could not be read (file is broken)", str(caught.exception))
+
+    def test_old_build_is_still_placed_by_the_workbench_shape(self):
+        old = os.path.join(self.deps.workbench_root, "batch_20261101-010101", "turn001", "MRS_T1_3D")
+        os.makedirs(old)
+        Path(old, "MRS_T1_2024_2024.psx").write_text("x", encoding="utf-8")
+        record = {"batch_id": "batch_20261101-010101", "lane": "voyager1", "status": "done",
+                  "turns": [{"id": 1, "status": "done", "shelf": {"MRS_T1_3D": "/volume94/x/MRS_T1_3D"},
+                             "deposit_set": [{"processing_location": old, "readable_ids": ["MRS_T1_2024ann"]}]}]}
+        self.deps.load_batch = lambda _bid: record
+        folder = wg.resolve_folder(old, self.deps)
+        self.assertEqual(folder.shelf_path, "/volume94/x/MRS_T1_3D")
+        self.assertEqual(folder.copy_words, "the Shelf")
+
+
+class BatchRecords(unittest.TestCase):
+    def test_unreadable_record_left_out_and_others_read(self):
+        runs = tempfile.mkdtemp(prefix="vt-gn-runs-")
+        try:
+            for name, text in (("batch_20261225-080012", '{"batch_id": "batch_20261225-080012"}'),
+                               ("batch_20261225-090000", "{not json"), ("batch_20261225-100000", "[1, 2]")):
+                os.makedirs(os.path.join(runs, name))
+                Path(runs, name, "batch.json").write_text(text, encoding="utf-8")
+            os.makedirs(os.path.join(runs, "other"))
+            self.assertEqual(wg.load_batch_records(Path(runs)), [{"batch_id": "batch_20261225-080012"}])
+        finally:
+            shutil.rmtree(runs, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

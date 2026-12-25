@@ -8,7 +8,10 @@ Purpose: The checks that decide whether a finished Voyager 1 transect folder
          this order: it sits in a finished batch on the Workbench, nothing is
          using it, nothing points into it, its manual edit was uploaded and
          verified, its source footage is on the NAS, and its frames are on the
-         Shelf. The pre-edit model inside the folder goes with it; the Shelf
+         Shelf. A build of a batch on the new places (layout_version 2) is
+         placed instead by the path library and its batch record
+         (clean_workbench.turn_for_folder and anchored_new_build), and its
+         frames are compared with the working copy the copies index gives. The pre-edit model inside the folder goes with it; the Shelf
          holds the edited one. The command line script
          scripts/clear_finished_workbench.py and the Atlas control panel share
          this one implementation.
@@ -85,6 +88,10 @@ SSH_FAILED_RETURN_CODE = 255
 LOCATION_COLUMNS = ("video_location", "processing_location", "output_location")
 RECORD_SKIP_MARKERS = (".pre-", "Conflict")
 UNREADABLE_KEY = "_unreadable"
+COPY_WORDS_OLD, COPY_WORDS_NEW = "the Shelf", "the working copy"
+COPY_LABEL_OLD, COPY_LABEL_NEW = "Shelf", "working"
+VOYAGER1_STAGE = "voyager1"   # layout3d.LOCAL_STAGES: the stage a Voyager 1 build of the new places sits in
+BATCH_RECORD_NAME = "batch.json"
 
 VICARIUS_ROOT = Path(os.environ.get("VICARIUS_ROOT") or "/mnt/rip/vicarius_drive/vicarius")
 DRIVER_CLONE = VICARIUS_ROOT / "modules" / "driver" / "github_repo"
@@ -111,6 +118,11 @@ class Deps:
     epoch seconds. nas_project(shelf_path, psx) -> the Shelf project's
     identity {"psx_size", "psx_mtime_ns", "files_count", "files_bytes",
     "files_digest"}. processes_inside(path) -> (hits, unreadable_count).
+    layout and places: the path library and the 3D places settings (places
+    None when they could not be read, with places_error saying why);
+    list_batch_records() -> every driver batch record; copies: the current
+    working copy lines of the copies index. A build on the new places is
+    checked only when all of them are given.
     """
     workbench_root: str
     excluded_roots: dict
@@ -130,6 +142,11 @@ class Deps:
     rmtree: Callable[[str], None] | None = None
     append_log: Callable[[dict], None] | None = None
     clock: Callable[[], float] = time.time
+    layout: object = None
+    places: object = None
+    places_error: str = ""
+    list_batch_records: Callable[[], list] | None = None
+    copies: list = field(default_factory=list)
 
 
 @dataclass
@@ -145,6 +162,17 @@ class Folder:
     bytes: int = 0
     fingerprint: str = ""
     results: list = field(default_factory=list)
+    layout_version: int = cw.LAYOUT_OLD_PLACES
+
+    @property
+    def copy_words(self) -> str:
+        """"the Shelf" for a build on the old places, "the working copy" for one on the new places."""
+        return COPY_WORDS_NEW if self.layout_version == cw.LAYOUT_NEW_PLACES else COPY_WORDS_OLD
+
+    @property
+    def copy_label(self) -> str:
+        """"Shelf" or "working": the word before "copy" in a sentence."""
+        return COPY_LABEL_NEW if self.layout_version == cw.LAYOUT_NEW_PLACES else COPY_LABEL_OLD
 
     @property
     def passed(self) -> bool:
@@ -244,8 +272,59 @@ def stamp_ast(epoch: float) -> str:
 
 # ---- the checks ---------------------------------------------------------------
 
+def _new_places_stage(deps: Deps) -> str | None:
+    """The Voyager 1 stage folder of the new places, from the places settings, or None when they are not given."""
+    if deps.layout is None or deps.places is None:
+        return None
+    try:
+        return os.path.normpath(deps.layout.local_stage_folder(deps.places, VOYAGER1_STAGE).path)
+    except (ValueError, TypeError) as exc:
+        raise CheckFailed(f"The places settings give no Voyager 1 stage folder: {exc}") from exc
+
+
+def _resolve_new_build(path: str, deps: Deps) -> Folder:
+    """The Folder of a build on the new places: its own batch and turn, its folder anchored, its working copy indexed."""
+    try:
+        batches = deps.list_batch_records() if deps.list_batch_records else []
+        batch, turn = cw.turn_for_folder(deps.layout, deps.places, path, batches)
+        real = cw.anchored_new_build(path, deps.layout, deps.places, batch, turn, batches)
+        working = cw.working_copy_of(deps.layout, deps.places, deps.copies, batch, turn)
+    except (cw.NewPlacesRefused, TypeError, OSError) as exc:
+        raise CheckFailed(str(exc)) from exc
+    batch_id, name = str(batch.get("batch_id")), os.path.basename(real)
+    if batch_id == deps.running_batch:
+        raise CheckFailed(f"{batch_id} is the batch the driver is running now.")
+    if batch.get("status") == BATCH_STATUS_RUNNING:
+        raise CheckFailed(f"The record of {batch_id} says the batch is running.")
+    if turn.get("status") != "done":
+        raise CheckFailed(f"Turn {turn.get('id')} of {batch_id} is {turn.get('status')!r}, not done.")
+    return _finish_folder(real, batch_id, turn, name, working, cw.LAYOUT_NEW_PLACES)
+
+
+def _finish_folder(real: str, batch_id: str, turn: dict, name: str, copy_path: str, layout_version: int) -> Folder:
+    """The Folder once its place is known: exactly one project file and the timepoints of its deposit."""
+    entry = _deposit_entry(turn, name)
+    psx = [os.path.basename(p) for p in glob.glob(os.path.join(glob.escape(real), "*.psx"))]
+    if len(psx) != 1:
+        raise CheckFailed(f"{real} holds {len(psx)} project files; exactly one is expected.")
+    if not entry.get("readable_ids"):
+        raise CheckFailed(f"The record of {batch_id} names no timepoints for {name}.")
+    return Folder(real, batch_id, turn, name, str(copy_path), list(entry["readable_ids"]), psx[0],
+                  layout_version=layout_version)
+
+
 def resolve_folder(path: str, deps: Deps) -> Folder:
-    """The Folder for a transect folder path, after the place check; raises CheckFailed with the reason."""
+    """The Folder for a transect folder path, after the place check; raises CheckFailed with the reason.
+
+    A path under the Voyager 1 stage folder of the new places is a build on them
+    (_resolve_new_build); every other path is placed as before, under the Workbench.
+    """
+    stage = _new_places_stage(deps)
+    plain = os.path.normpath(path) if isinstance(path, str) and path else ""
+    if stage and inside(plain, stage):
+        return _resolve_new_build(path, deps)
+    if deps.places is None and deps.places_error and not inside(plain, deps.workbench_root):
+        raise CheckFailed(cw.places_error_sentence(deps.places_error))
     try:
         real = cw.anchored(path, [deps.workbench_root], exclude_roots=deps.excluded_roots)
     except (TypeError, ValueError) as exc:
@@ -273,13 +352,7 @@ def resolve_folder(path: str, deps: Deps) -> Folder:
         raise CheckFailed(f"The record of {batch_id} has no Shelf copy for {turn_name}/{name}.")
     if turn.get("status") != "done":
         raise CheckFailed(f"{turn_name} of {batch_id} is {turn.get('status')!r}, not done.")
-    entry = _deposit_entry(turn, name)
-    psx = [os.path.basename(p) for p in glob.glob(os.path.join(real, "*.psx"))]
-    if len(psx) != 1:
-        raise CheckFailed(f"{real} holds {len(psx)} project files; exactly one is expected.")
-    if not entry.get("readable_ids"):
-        raise CheckFailed(f"The record of {batch_id} names no timepoints for {name}.")
-    return Folder(real, batch_id, turn, name, str(shelf[name]), list(entry["readable_ids"]), psx[0])
+    return _finish_folder(real, batch_id, turn, name, str(shelf[name]), cw.LAYOUT_OLD_PLACES)
 
 
 def _deposit_entry(turn: dict, name: str) -> dict:
@@ -381,16 +454,18 @@ def check_shelf_unchanged(f: Folder, identity: dict, deps: Deps) -> None:
     """
     shelf = deps.nas_project(f.shelf_path, f.psx)
     if shelf is None or shelf.get("psx_size") is None:
-        raise CheckFailed(f"The Shelf copy of {f.psx} is not the file the upload wrote.")
+        raise CheckFailed(f"The {f.copy_label} copy of {f.psx} is not the file the upload wrote.")
     count, total = shelf["files_count"], shelf["files_bytes"]
     if (count, total) != (identity.get("files_count"), identity.get("files_bytes")):
-        raise CheckFailed(f"The Shelf project of {f.psx} changed after its upload ({count} files, {total} bytes).")
+        raise CheckFailed(f"The {f.copy_label} project of {f.psx} changed after its upload ({count} files, {total} bytes).")
     if (shelf["psx_size"], shelf["psx_mtime_ns"]) != (identity.get("psx_size"), identity.get("psx_mtime_ns")):
-        raise CheckFailed(f"The Shelf copy of {f.psx} is not the file the upload wrote.")
+        raise CheckFailed(f"The {f.copy_label} copy of {f.psx} is not the file the upload wrote.")
     if not identity.get("files_digest"):
-        raise CheckFailed(f"The upload record of {f.psx} holds no content digest to compare the Shelf project with.")
+        raise CheckFailed(f"The upload record of {f.psx} holds no content digest to compare the {f.copy_label} "
+                          f"project with.")
     if shelf["files_digest"] != identity["files_digest"]:
-        raise CheckFailed(f"The Shelf project of {f.psx} has the same size but different file times than the upload wrote.")
+        raise CheckFailed(f"The {f.copy_label} project of {f.psx} has the same size but different file times than "
+                          f"the upload wrote.")
 
 
 def check_manual_edit(f: Folder, deps: Deps) -> str:
@@ -407,10 +482,10 @@ def check_manual_edit(f: Folder, deps: Deps) -> str:
     for rid in f.readable_ids:
         row = by_id.get(rid) or {}
         if row.get("manual_edit_status") != "done" or row.get("processing_location") != want:
-            raise CheckFailed(f"The registry row {rid} is not marked done on the Shelf copy.")
+            raise CheckFailed(f"The registry row {rid} is not marked done on the {f.copy_label} copy.")
     check_shelf_unchanged(f, project.get("uploaded_identity") or {}, deps)
     return (f"Job {job.get('job_id')} uploaded it {str(project['uploaded_at'])[:16].replace('T', ' ')} AST; "
-            f"the checksum check passed {item['verify'].get('checked_at')}; the Shelf copy is unchanged.")
+            f"the checksum check passed {item['verify'].get('checked_at')}; the {f.copy_label} copy is unchanged.")
 
 
 def footage_paths(f: Folder, deps: Deps) -> list[str]:
@@ -470,8 +545,8 @@ def _check_other_files(f: Folder, deps: Deps, covered_until: float) -> int:
     shelf = deps.nas_listing(f.shelf_path)
     bad = sorted(rel for rel, entry in others.items() if shelf.get(rel) != entry and entry[1] > covered_until)
     if bad:
-        raise CheckFailed(f"{len(bad)} files are not on the Shelf with the same size and time and are newer than "
-                          f"the deposit checksum match: {', '.join(bad[:3])}.")
+        raise CheckFailed(f"{len(bad)} files are not on {f.copy_words} with the same size and time and are newer "
+                          f"than the deposit checksum match: {', '.join(bad[:3])}.")
     return len(others)
 
 
@@ -494,13 +569,13 @@ def check_frames(f: Folder, deps: Deps, progress=None, cancel=None) -> tuple[boo
     shelf = deps.nas_listing(f"{f.shelf_path}/{FRAMES_FOLDER}")
     for rel, entry in local.items():
         if shelf.get(rel) != entry:
-            raise CheckFailed(f"The frame {rel} is missing on the Shelf or differs in size or time.")
+            raise CheckFailed(f"The frame {rel} is missing on {f.copy_words} or differs in size or time.")
     if max(t for _s, t in local.values()) > covered_until:
         raise CheckFailed("A frame changed after the deposit checksum match.")
     others = _check_other_files(f, deps, covered_until)
-    line = (f"{len(local):,} frames, {sum(s for s, _t in local.values()) / BYTES_PER_GB:,.1f} GB, match the Shelf "
-            f"by name, size and time; the checksum match of {deposit['checked_at']} covered them; "
-            f"{others} other files in the folder match the Shelf or are older than that match.")
+    line = (f"{len(local):,} frames, {sum(s for s, _t in local.values()) / BYTES_PER_GB:,.1f} GB, match "
+            f"{f.copy_words} by name, size and time; the checksum match of {deposit['checked_at']} covered them; "
+            f"{others} other files in the folder match {f.copy_words} or are older than that match.")
     if not deps.fresh_checksum:
         return True, line
     clean, problems = deps.fresh_checksum(os.path.join(f.path, "frames") + "/", f"{f.shelf_path}/frames/",
@@ -536,7 +611,8 @@ def run_checks(path: str, deps: Deps, progress=None, cancel=None) -> Folder:
         folder.results.append(("place", False, str(exc)))
         return folder
     folder.bytes = cw.folder_bytes(folder.path)
-    folder.results.append(("place", True, f"Turn {folder.turn.get('id')} of {folder.batch_id}, done; Shelf copy {folder.shelf_path}."))
+    folder.results.append(("place", True, f"Turn {folder.turn.get('id')} of {folder.batch_id}, done; "
+                                          f"{folder.copy_label} copy {folder.shelf_path}."))
     for key in CHECK_ORDER[1:]:
         try:
             if key == "frames":
@@ -1091,6 +1167,47 @@ def _import_registry():
     return registry
 
 
+def _load_places() -> tuple:
+    """(path library, places settings, "") or (library or None, None, why): the 3D places settings, read once."""
+    if str(REGISTRY_LIB_DIR) not in sys.path:
+        sys.path.insert(0, str(REGISTRY_LIB_DIR))
+    try:
+        import layout3d  # the path library beside the registry; it alone reads places3d.json
+    except (ImportError, SyntaxError) as exc:
+        return None, None, f"the path library in {REGISTRY_LIB_DIR} could not be loaded: {exc}"
+    try:
+        return layout3d, layout3d.load_settings(), ""
+    except (OSError, ValueError, TypeError) as exc:
+        return layout3d, None, str(exc)
+
+
+def load_batch_records(runs_dir: Path = RUNS_DIR) -> list[dict]:
+    """Every readable driver batch record under `runs_dir` (<batch id>/batch.json); an unreadable one is left out.
+
+    A build whose record is left out is then found by no record, so its folder is refused, never guessed.
+    """
+    records = []
+    for path in sorted(Path(runs_dir).glob(f"batch_*/{BATCH_RECORD_NAME}")):
+        try:
+            record = load_json(path)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
+
+
+def _working_copies(registry) -> list:
+    """The current working copy lines of the copies index, through the registry library; [] when it has none."""
+    reader = getattr(registry, "copies_for", None)
+    if reader is None:
+        return []
+    try:
+        return list(reader(what=cw.COPY_WHAT_WORKING))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Could not read the copies index through the registry library: {exc}") from exc
+
+
 def _running_batch() -> str:
     """The batch id in the driver's runs/current file, or '' when there is none."""
     current = RUNS_DIR / "current"
@@ -1109,12 +1226,17 @@ def real_deps(fresh: bool = True) -> Deps:
         fresh: True wires the full frame checksum (check_folder runs it after the name, size and
             time comparison); False leaves it out, as the command line does without --fresh-checksum.
 
+    The 3D places settings, every batch record and the working copy lines of the copies
+    index are read too, so a build on the new places is checked against its working copy;
+    settings that do not read leave every such build refused with the reason.
+
     Raises:
         ValueError: with a sentence naming the file or library, when nas.yaml, the manual edit
-            settings, the running batch record or the registry cannot be read.
+            settings, the running batch record, the registry or the copies index cannot be read.
     """
     cfg, defaults, root = _nas_config()
     registry = _import_registry()
+    layout, places, places_error = _load_places()
     run = ssh_runner(cfg["host"], cfg["user"], cfg["key"])
     jobs = load_records(JOBS_DIR, "ME")
     try:
@@ -1132,6 +1254,8 @@ def real_deps(fresh: bool = True) -> Deps:
         fresh_checksum=fresh_checksum_fn(cfg["host"], cfg["user"], cfg["key"]) if fresh else None,
         rmtree=shutil.rmtree,
         append_log=lambda row: cw.append_processing_log(row, str(PROCESSING_LOG)),
+        layout=layout, places=places, places_error=places_error, list_batch_records=load_batch_records,
+        copies=_working_copies(registry) if places is not None else [],
     )
 
 
