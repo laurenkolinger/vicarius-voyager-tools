@@ -33,6 +33,8 @@ import csv
 import glob
 import json
 import os
+import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -56,6 +58,12 @@ TMP_SUFFIX = ".tmp"
 PSX_SUFFIX = ".psx"
 LOCATION_HOST_SEPARATOR = ":"
 RUNNING_PHRASE = "processing right now"
+# A cell in server form, "<host>:/absolute/path", as the deposit of a build on the new places writes psx_file.
+SERVER_FORM = re.compile(r"^(?P<host>[A-Za-z0-9.\-]+):(?P<path>/.*)\Z", re.DOTALL)
+SERVER_PSX_WARNING = ("The recorded psx {psx} names a copy on the server, not a file in {folder}, so no chunk is "
+                      "removed from a project.")
+NEW_STORE_REFUSAL = ("The processing folder of {rid} is the copy in the {store} store of the new places ({location}); "
+                     "a rewind works only on a Voyager 1 folder on this machine, so nothing was changed.")
 PULLBACK_URL = "http://127.0.0.1:5093/api/pullback"
 # The registry cells step 1 writes (registry_success and the stage calls),
 # every one reset to blank by a rewind before step 1. console_log and
@@ -173,7 +181,8 @@ def status_refusal(row: Mapping, registry_mod) -> str:
     return ""
 
 
-def refusal(row, target: str, is_live_fn: Callable, active_job_ids: Iterable[str] = (), *, registry_mod) -> str:
+def refusal(row, target: str, is_live_fn: Callable, active_job_ids: Iterable[str] = (), *, registry_mod,
+            is_new_store: Callable | None = None) -> str:
     """Why the row cannot be rewound now, or "" when it can.
 
     Parameters:
@@ -182,6 +191,9 @@ def refusal(row, target: str, is_live_fn: Callable, active_job_ids: Iterable[str
         is_live_fn: registry.run_is_live.
         active_job_ids: readable ids in every unfinished manual edit project.
         registry_mod: the registry library, for the manual edit vocabulary.
+        is_new_store: location -> a store path or None (clean_workbench.store_path_test): a
+            location in a store of the new places is refused with its own sentence instead
+            of the pull-back. None keeps the old refusal exactly.
     """
     target_words(target)
     if not isinstance(row, Mapping):
@@ -197,6 +209,9 @@ def refusal(row, target: str, is_live_fn: Callable, active_job_ids: Iterable[str
     location = str(row.get("processing_location") or "").strip()
     if not location:
         return f"{rid} has no processing folder recorded, so there is nothing to rewind."
+    found = is_new_store(location) if is_new_store is not None else None
+    if found:
+        return NEW_STORE_REFUSAL.format(rid=rid, store=getattr(found, "store", None) or "a", location=location)
     if is_remote_location(location) or not is_local_folder(location):
         return (f"The processing folder of {rid} is not on this machine ({location}); bring it down with the "
                 f"Carousel pull-back first: {pullback_command(rid)}")
@@ -204,11 +219,31 @@ def refusal(row, target: str, is_live_fn: Callable, active_job_ids: Iterable[str
 
 
 def _psx_path(row: Mapping, folder: str) -> str:
-    """The absolute psx path the row records, or "" when none is recorded."""
+    """The absolute psx path the row records, or "" when none is recorded or it cannot be read as local.
+
+    A cell in server form ("<host>:<server folder>/<SITE>_<T#>_3D/<name>.psx", the deposit
+    of a build on the new places) is the project at the same place inside the local folder
+    of the same name; one that names another folder, or holds '..', answers "".
+    """
     text = str(row.get("psx_file") or "").strip()
     if not text:
         return ""
+    server = SERVER_FORM.match(text)
+    if server:
+        return _local_psx_of_server(server["path"], folder)
     return text if os.path.isabs(text) else os.path.join(folder, text)
+
+
+def _local_psx_of_server(server_path: str, folder: str) -> str:
+    """The local psx under `folder` for a server psx path inside a folder of the same name, or ""."""
+    parts = server_path.split("/")
+    name = os.path.basename(folder.rstrip("/"))
+    if not name or ".." in parts or "." in parts or name not in parts[:-1]:
+        return ""
+    inner = parts[len(parts) - 1 - parts[::-1].index(name) + 1:]
+    if not inner or not inner[-1].endswith(PSX_SUFFIX):
+        return ""
+    return os.path.join(folder, *inner)
 
 
 def _report_paths(folder: str, rid: str) -> list[str]:
@@ -265,7 +300,10 @@ def plan(row: Mapping, target: str, stamp: str | None = None, *, registry_mod) -
             warnings.append(f"No frames folder at {frames}; nothing to move for step 0.")
     psx = _psx_path(row, folder)
     chunk = None
-    if not psx:
+    recorded_psx = str(row.get("psx_file") or "").strip()
+    if not psx and recorded_psx:
+        warnings.append(SERVER_PSX_WARNING.format(psx=recorded_psx, folder=folder))
+    elif not psx:
         warnings.append("No psx is recorded on this row, so no chunk is removed from a project.")
     else:
         chunk = {"psx": psx, "present": os.path.exists(psx)}
