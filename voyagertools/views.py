@@ -1591,34 +1591,57 @@ def _branch_version(store: ps.ParamsStore, phase: str, slug: str) -> str | None:
     return None
 
 
-def _record_or_undo(store: ps.ParamsStore, paths_before: list[str], history: tuple) -> None:
-    """Write the settings history line of a parameter save, or undo the files that save wrote.
+def _record(history: tuple) -> None:
+    """Write the settings history line of a parameter save inside its transaction.
 
     Parameters:
-        store: the store that just wrote the files.
-        paths_before: store.pending_paths taken before the save, left alone.
         history: the arguments of deps.record_setting.
     Raises:
-        RequestError: 500 with the history's sentence when the line could
-            not be written; the new files are removed or restored first.
+        RequestError: 500 with the history's own sentence when the line
+            cannot be written; the transaction then puts the save back.
     """
     try:
         deps.record_setting(*history)
     except (RuntimeError, ValueError, OSError) as exc:
-        try:
-            store.discard_pending(only=[p for p in store.pending_paths if p not in paths_before])
-        except (ps.GitError, OSError, ValueError) as undo_exc:
-            raise RequestError(f"{exc} Undoing the parameter files also failed ({undo_exc}); check "
-                               f"{store.root} by hand.", HTTP_SERVER_ERROR) from exc
         raise RequestError(str(exc), HTTP_SERVER_ERROR) from exc
 
 
-def _commit(store: ps.ParamsStore, message: str) -> dict:
-    """Commit and push what the store wrote; a git failure is reported, never raised."""
+def _save_as_one_unit(store: ps.ParamsStore, phase: str, setting: str, save, history, message) -> tuple:
+    """Run a parameter save, its history line and its commit as one unit under the store's lock.
+
+    Parameters:
+        store: the parameter store.
+        phase: the phase whose lock the unit holds.
+        setting: the settings history key, named in every refusal.
+        save: a callable writing the files and returning (saved file, extra
+            reply fields); it may raise StoreLocked, TypeError, ValueError
+            or FileNotFoundError.
+        history: a callable taking the saved file and returning the
+            deps.record_setting arguments.
+        message: a callable taking the saved file and returning the commit message.
+    Returns:
+        (saved file, extra reply fields, the commit_and_push result).
+    Raises:
+        RequestError: 409 when another writer holds the lock, 400 for a
+            refused value, 500 for a failed history line, a failed git add
+            or commit (nothing was saved) or a checkout left unsettled.
+    """
     try:
-        return store.commit_and_push(message)
+        with store.transaction(phase):
+            saved, extra = save()
+            _record(history(saved))
+            return saved, extra, store.commit_and_push(message(saved))
+    except RequestError:
+        raise
+    except ps.StoreLocked as exc:
+        raise RequestError(str(exc), HTTP_CONFLICT) from exc
+    except ps.StoreUnsettled as exc:
+        raise RequestError(f"Nothing was saved to {setting}: {exc}.", HTTP_SERVER_ERROR) from exc
     except ps.GitError as exc:
-        return {"committed": False, "pushed": False, "commit": "", "paths": store.pending_paths, "detail": str(exc)}
+        raise RequestError(f"Nothing was saved to {setting}: {exc}, so the parameter checkout is back as it was.",
+                           HTTP_SERVER_ERROR) from exc
+    except (TypeError, ValueError, FileNotFoundError) as exc:
+        raise RequestError(str(exc)) from exc
 
 
 @voyager_tools_bp.route("/api/params/branch", methods=["POST"])
@@ -1634,17 +1657,17 @@ def api_params_branch():
     base_ref = _text(body, "base_ref", max_chars=200) or "default"
     store = _store()
     values = _values_from_body(dict(body, base_ref=base_ref), phase, store)
-    paths_before = store.pending_paths
-    try:
-        old_version = _branch_version(store, phase, slug)
-        saved = store.save_branch(phase, base_ref, slug, description, why, values, initials)
-    except ps.StoreLocked as exc:
-        raise RequestError(str(exc), HTTP_CONFLICT)
-    except (TypeError, ValueError, FileNotFoundError) as exc:
-        raise RequestError(str(exc))
-    _record_or_undo(store, paths_before, (phase, PARAMS_BRANCH_KEY.format(phase=phase, slug=slug), old_version,
-                                          saved.version, initials, why))
-    git = _commit(store, f"voyagerparams: {phase} branch {slug} {saved.version} by {initials}: {description}")
+    setting = PARAMS_BRANCH_KEY.format(phase=phase, slug=slug)
+    old_version = {}
+
+    def save():
+        old_version["v"] = _branch_version(store, phase, slug)
+        return store.save_branch(phase, base_ref, slug, description, why, values, initials), {}
+
+    saved, _extra, git = _save_as_one_unit(
+        store, phase, setting, save,
+        lambda saved: (phase, setting, old_version["v"], saved.version, initials, why),
+        lambda saved: f"voyagerparams: {phase} branch {slug} {saved.version} by {initials}: {description}")
     return jsonify({"ok": True, "file": _file_dict(saved, store), "git": git})
 
 
@@ -1659,19 +1682,20 @@ def api_params_default():
     description = _text(body, "description", required=True)
     store = _store()
     values = _values_from_body(dict(body, base_ref="default"), phase, store)
-    paths_before = store.pending_paths
-    try:
+    setting = PARAMS_DEFAULT_KEY.format(phase=phase)
+    before = {}
+
+    def save():
         current = store.load(phase, "default")
-        level = ps.classify_change(ps.flatten(current.values), ps.flatten(values))
-        saved = store.save_default(phase, values, description, initials)
-    except ps.StoreLocked as exc:
-        raise RequestError(str(exc), HTTP_CONFLICT)
-    except (TypeError, ValueError, FileNotFoundError) as exc:
-        raise RequestError(str(exc))
-    _record_or_undo(store, paths_before, (phase, PARAMS_DEFAULT_KEY.format(phase=phase), current.version,
-                                          saved.version, initials, description))
-    git = _commit(store, f"voyagerparams: {phase} default {saved.version} ({level}) by {initials}: {description}")
-    return jsonify({"ok": True, "file": _file_dict(saved, store), "level": level, "git": git})
+        before["version"] = current.version
+        before["level"] = ps.classify_change(ps.flatten(current.values), ps.flatten(values))
+        return store.save_default(phase, values, description, initials), {"level": before["level"]}
+
+    saved, extra, git = _save_as_one_unit(
+        store, phase, setting, save,
+        lambda saved: (phase, setting, before["version"], saved.version, initials, description),
+        lambda saved: f"voyagerparams: {phase} default {saved.version} ({before['level']}) by {initials}: {description}")
+    return jsonify({"ok": True, "file": _file_dict(saved, store), "level": extra["level"], "git": git})
 
 
 # --- tool 8: the camera model table ------------------------------------------------------------------

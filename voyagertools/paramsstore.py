@@ -97,6 +97,12 @@ class StoreLocked(RuntimeError):
     """Another writer holds <root>/.store.lock past the wait budget."""
 
 
+class StoreUnsettled(RuntimeError):
+    """The checkout holds changes no save committed, or a failed save could
+    not be put back; the message names the paths, and every save refuses
+    until they are committed or put back."""
+
+
 @dataclass(frozen=True)
 class GitResult:
     """What a git runner returns for one invocation."""
@@ -607,6 +613,8 @@ class ParamsStore:
         self.lock_wait_s = float(lock_wait_s)
         self._pending: list[str] = []
         self._journal: Optional[list[tuple[Path, Optional[bytes], list[Path]]]] = None
+        self._staged: list[str] = []   # paths `git add` staged inside the open journal
+        self._lock_depth = 0           # how many nested _locked blocks this store is inside
 
     # -- paths and refs --
 
@@ -819,41 +827,111 @@ class ParamsStore:
         journal.append((path, old, missing))
 
     @contextlib.contextmanager
+    def transaction(self, phase: str):
+        """Hold the lock and one undo journal from a save's first write to its commit.
+
+        Inside, a save, its settings history line and commit_and_push run as
+        one unit: any exception unstages the paths this unit's `git add`
+        staged (`git reset -q -- <paths>`, the index only) and puts back
+        every file and folder the unit wrote, so the checkout and HEAD end
+        as they were. A save inside a transaction reuses its lock and
+        journal. Raises StoreUnsettled, chained to the first error, when the
+        put-back itself fails.
+        """
+        with self._locked(phase), self._undo_on_failure():
+            yield self
+
+    @contextlib.contextmanager
     def _undo_on_failure(self):
         """Run one save so that any exception puts every file and folder it wrote back as it was.
 
-        The pending list returns to what it held before the save, so the
-        next commit stages nothing this save wrote. When the undo itself
-        fails the error names the checkout to repair by hand.
+        Nested inside an open journal (a save inside a transaction) it adds
+        nothing: the outer journal undoes the whole unit. Before the first
+        write it refuses a checkout holding changes no save committed. The
+        pending list returns to what it held before the unit.
         """
+        if self._journal is not None:
+            yield
+            return
+        self._refuse_unsettled()
         journal: list[tuple[Path, Optional[bytes], list[Path]]] = []
         pending_before = list(self._pending)
-        self._journal = journal
+        self._journal, self._staged = journal, []
         try:
             yield
         except BaseException as exc:
-            self._journal = None
+            staged = list(self._staged)
+            self._journal, self._staged = None, []
             self._pending = pending_before
-            try:
-                self._restore(journal)
-            except OSError as undo_exc:
-                raise OSError(f"{exc}; putting the parameter files back also failed ({undo_exc}); "
-                              f"check {self.root} by hand") from exc
+            failures = self._put_back(journal, staged)
+            if failures:
+                left = self._changed_paths([*staged, *(self._relative(entry[0]) for entry in journal)])
+                raise StoreUnsettled(
+                    f"{exc}; putting the save back also failed ({'; '.join(failures)}), so "
+                    f"{', '.join(left) or 'no path'} {'is' if len(left) == 1 else 'are'} left changed in "
+                    f"{self.root}, and the next save refuses until they are committed or put back") from exc
             raise
         finally:
-            self._journal = None
+            self._journal, self._staged = None, []
 
-    @staticmethod
-    def _restore(journal: list[tuple[Path, Optional[bytes], list[Path]]]) -> None:
-        """Put back each journalled file in reverse order and remove the folders a save made."""
+    def _put_back(self, journal: list[tuple[Path, Optional[bytes], list[Path]]], staged: list[str]) -> list[str]:
+        """Unstage the unit's staged paths, then restore every journalled file; return each failure as a sentence part.
+
+        Every entry is tried, so one failure never leaves the others behind.
+        """
+        failures = []
+        if staged:
+            try:
+                self._git_or_raise(["reset", "-q", "--", *staged])
+            except GitError as exc:
+                failures.append(str(exc))
         for path, old, missing in reversed(journal):
-            if old is None:
-                path.unlink(missing_ok=True)
-            else:
-                path.write_bytes(old)
-            for folder in missing:
-                if folder.exists() and not any(folder.iterdir()):
-                    folder.rmdir()
+            try:
+                if old is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(old)
+                for folder in missing:
+                    if folder.exists() and not any(folder.iterdir()):
+                        folder.rmdir()
+            except OSError as exc:
+                failures.append(f"cannot put back {path}: {exc}")
+        return failures
+
+    def _relative(self, path: Path) -> str:
+        """A path inside the checkout as git names it, relative to the root."""
+        return path.relative_to(self.root).as_posix()
+
+    def _changed_paths(self, candidates: Optional[list[str]] = None) -> list[str]:
+        """Paths git reports changed (staged, unstaged or untracked) under the phase folders, or among candidates.
+
+        Raises GitError when git cannot report the status.
+        """
+        scope = sorted(set(candidates)) if candidates is not None else \
+            [phase for phase in PHASES if (self.root / phase).is_dir()]
+        if not scope:
+            return []
+        out = self._git_or_raise(["status", "--porcelain", "-z", "--untracked-files=all", "--", *scope]).stdout
+        entries, paths, skip = out.split("\0"), [], False
+        for entry in entries:
+            if skip or len(entry) < 4:
+                skip = False
+                continue
+            paths.append(entry[3:])
+            skip = entry[0] in "RC"   # a rename or copy is followed by its old path
+        return paths
+
+    def _refuse_unsettled(self) -> None:
+        """Refuse a save while the phase folders hold a change no save of this store wrote.
+
+        Raises StoreUnsettled naming the paths; a change this store wrote
+        and has yet to commit (its pending list) is its own and allowed.
+        """
+        stray = [path for path in self._changed_paths() if path not in self._pending]
+        if stray:
+            raise StoreUnsettled(
+                f"the parameter checkout {self.root} holds changes no save committed ({', '.join(stray[:10])}), "
+                f"so nothing was saved; save again once they are committed or put back")
 
     def _locked(self, phase: str):
         """Context manager holding an exclusive flock on <root>/.store.lock
@@ -863,14 +941,18 @@ class ParamsStore:
 
         class _Lock:
             def __enter__(self_inner):
-                """Acquire the flock, polling until lock_wait_s runs out."""
+                """Acquire the flock, polling until lock_wait_s runs out; a nested block reuses it."""
                 store.phase_dir(phase)
+                if store._lock_depth:
+                    store._lock_depth += 1
+                    return self_inner
                 self_inner.path = store.root / LOCK_NAME
                 self_inner.fh = open(self_inner.path, "a+")
                 deadline = time.monotonic() + store.lock_wait_s
                 while True:
                     try:
                         fcntl.flock(self_inner.fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        store._lock_depth = 1
                         return self_inner
                     except BlockingIOError:
                         if time.monotonic() >= deadline:
@@ -880,7 +962,10 @@ class ParamsStore:
                         time.sleep(LOCK_POLL_S)
 
             def __exit__(self_inner, *_exc):
-                """Release the flock and close the lock file."""
+                """Release the flock and close the lock file when the outermost block ends."""
+                store._lock_depth -= 1
+                if store._lock_depth:
+                    return False
                 fcntl.flock(self_inner.fh.fileno(), fcntl.LOCK_UN)
                 self_inner.fh.close()
                 return False
@@ -1009,9 +1094,10 @@ class ParamsStore:
         a remote exists.
 
         Returns {committed, pushed, commit, paths, detail}. A failed add or
-        commit raises GitError and keeps the pending list; a failed push is
-        reported in detail with pushed False, never raised, so the local
-        commit stands until the network is back.
+        commit raises GitError; inside a transaction the unit is then put
+        back, outside one the pending list is kept. A failed push is
+        reported in detail with pushed False, never raised: the local commit
+        stands, and the next commit's `git push origin HEAD` sends it too.
         """
         if not isinstance(message, str):
             raise TypeError(f"commit message must be a str, not {type(message).__name__}")
@@ -1020,6 +1106,8 @@ class ParamsStore:
         targets = self._commit_paths(paths)
         if not targets:
             return {"committed": False, "pushed": False, "commit": "", "paths": [], "detail": "nothing to commit"}
+        if self._journal is not None:
+            self._staged = list(targets)   # inside a transaction: unstaged again if the unit fails
         self._git_or_raise(["add", "--", *targets])
         self._git_or_raise(["commit", "-m", message, "--", *targets])
         sha = self._git_or_raise(["rev-parse", "--short", "HEAD"]).stdout.strip()
@@ -1032,7 +1120,8 @@ class ParamsStore:
         push = self._git(["push", "origin", "HEAD"])
         if push.returncode != 0:
             return {"committed": True, "pushed": False, "commit": sha, "paths": targets,
-                    "detail": f"committed; push failed: {(push.stderr or push.stdout).strip()}"}
+                    "detail": f"committed {sha}, kept here and not yet on GitHub, because the push failed "
+                              f"({(push.stderr or push.stdout).strip()}); the next save pushes it"}
         return {"committed": True, "pushed": True, "commit": sha, "paths": targets, "detail": "committed and pushed"}
 
     def discard_pending(self, only: list[str]) -> list[str]:

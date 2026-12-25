@@ -296,6 +296,11 @@ class ReviewedWordingTests(unittest.TestCase):
         self.assertIn("leaves a note on the timepoint", text)
         self.assertNotIn("refuses", text)
 
+    def test_the_read_only_switch_gives_no_instruction(self):
+        text = self.tooltips["voyager2.sketchfab.enabled"]
+        self.assertTrue(text.startswith("Voyager 2 ignores this value"), text)
+        self.assertTrue(text.endswith("so the editor shows it read only."), text)
+
     def test_the_program_path_tooltips_ask_for_the_full_path(self):
         for path in ("voyager2.colour_correction.interpreter", "voyager2.flyover.interpreter",
                      "voyager2.sketchfab.reencode_interpreter", "voyager2.flyover.blender"):
