@@ -13,7 +13,9 @@ Purpose: The throwaway host the black-box kit starts. It builds the panel's
          decided on.
 Inputs:  argv[1] the port; environment VICARIUS_ROOT, BB_PIN_FILE,
          BB_PROMPTS_DOC, BB_PARAMS_CHECKOUT, VICARIUS_LOCKS_PATH (all inside
-         the run folder).
+         the run folder); optional BB_BATCH_RECORDS and BB_WORKING_COPIES,
+         each a JSON list in the run folder that the batch_records and
+         working_copies stand-ins answer (an empty list when unset).
 Outputs: an HTTP server on 127.0.0.1. /_testhost/ping answers ok;
          /_testhost/lock?on=1|0 writes the lock file; /_testhost/calls lists
          every stand-in call; /_testhost/seams lists which seams are
@@ -63,6 +65,12 @@ REWIND_MOVERS = ("apply", "spot_redo")
 LOCAL_SEAMS = ("is_locked", "is_admin", "now_iso", "active_jobs", "stage_layout", "recover_uploads",
                "recover_restarts")
 PROBE_PATH = "/kit/probe/a-path-that-exists-nowhere"
+# The store check's inputs. The kit has no 3D places settings (the platform
+# tree is empty), so every build on the new places is refused with the
+# places sentence; the batch records and the working copy lines come from
+# the run folder's JSON files when the profile names them.
+KIT_NO_PLACES = "the kit host has no 3D places settings"
+INPUT_FILES = {"batch_records": "BB_BATCH_RECORDS", "working_copies": "BB_WORKING_COPIES"}
 
 
 def _env_path(name: str) -> Path:
@@ -114,6 +122,24 @@ class RefusingDriver:
             CALLS.append({"seam": f"driver.{name}", "args": []})
             raise RuntimeError("no driver in the kit")
         return call
+
+
+def _json_list_input(name: str, env: str):
+    """A stand-in answering the JSON list in the file `env` names, or [] when it is unset; each call is recorded.
+
+    Raises (when called):
+        SystemExit: the file does not hold a JSON list.
+    """
+    def stand_in(*args, **kwargs):
+        CALLS.append({"seam": name, "args": []})
+        if not os.environ.get(env):
+            return []
+        path = _env_path(env)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            raise SystemExit(f"testhost: {path} does not hold a JSON list")
+        return data
+    return _stand_in(stand_in)
 
 
 def _refusing_git(*args, **kwargs):
@@ -185,7 +211,11 @@ def wire_stand_ins() -> None:
     d.manual_edit_deps = _stand_in(lambda: None)
     d.prompts_doc = _stand_in(lambda: _env_path("BB_PROMPTS_DOC"))
     d.site_name = _stand_in(lambda code: "")
+    d.place_share = _stand_in(lambda name: "")
     d.nas_config = _recorder("nas_config", {})
+    d.places = _recorder("places", (None, None, KIT_NO_PLACES))
+    for name, env in INPUT_FILES.items():
+        setattr(d, name, _json_list_input(name, env))
     for name in REFUSED_SEAMS:
         setattr(d, name, _refuser(name))
     guard_rewind_moves()
