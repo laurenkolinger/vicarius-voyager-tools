@@ -1431,9 +1431,10 @@
     // out yet (its tab hidden) keeps its starting rows until it is focused.
     function fitTextBox(box) {
       if (box.getAttribute("data-vt-type") !== "string") return;
-      box.style.height = "";
-      if (!box.scrollHeight) return;
-      box.style.height = box.scrollHeight + TEXT_BOX_BORDER_PX + "px";
+      box.style.height = "0px";  // measure the content alone, not the starting rows
+      var content = box.scrollHeight;
+      if (!content) { box.style.height = ""; return; }
+      box.style.height = content + TEXT_BOX_BORDER_PX + "px";
     }
     ["input", "focusin"].forEach(function (name) {
       pmEditor.addEventListener(name, function (event) {
@@ -1441,6 +1442,7 @@
         if (box && box.tagName === "TEXTAREA" && box.hasAttribute("data-vt-key")) fitTextBox(box);
       });
     });
+    window.addEventListener("resize", function () { qa(pmEditor, "textarea[data-vt-type]").forEach(fitTextBox); });
 
     function readEditor() {
       var values = JSON.parse(JSON.stringify((state.params && state.params.loaded && state.params.loaded.values) || {}));

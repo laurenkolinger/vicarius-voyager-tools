@@ -162,8 +162,10 @@ class TextRowsTests(unittest.TestCase):
         js = JS_PATH.read_text(encoding="utf-8")
         render = js[js.index("function renderEditor("):js.index("function readEditor(")]
         self.assertIn('qa(pmEditor, "textarea[data-vt-type]").forEach(fitTextBox);', render)
-        self.assertIn("box.scrollHeight + TEXT_BOX_BORDER_PX", render)
+        self.assertIn('box.style.height = "0px";', render)
+        self.assertIn("content + TEXT_BOX_BORDER_PX", render)
         self.assertIn('["input", "focusin"]', render)
+        self.assertIn('window.addEventListener("resize", function () { qa(pmEditor, "textarea[data-vt-type]").forEach(fitTextBox); });', render)
 
     def test_a_number_counts_by_its_digits(self):
         self.assertEqual(text_rows([12345]), [0])
