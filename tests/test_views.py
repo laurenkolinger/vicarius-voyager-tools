@@ -1168,7 +1168,9 @@ class ParamsRoutes(ToolsCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("nothing changed", r.get_json()["error"])
 
-    def test_git_failure_is_reported_not_raised(self):
+    def test_a_git_failure_saves_nothing_and_says_so(self):
+        """Git that cannot even report the checkout's status refuses the save
+        before any write; the reply names the setting and says nothing was saved."""
         self.unlock()
 
         def broken(args, cwd):
@@ -1178,9 +1180,11 @@ class ParamsRoutes(ToolsCase):
         values["processing"]["use_gpu"] = False
         r = self.client.post("/voyager-tools/api/params/branch", json={
             "phase": "voyager1", "values": values, "slug": "cpu", "description": "d", "why": "w", "initials": "LO"})
-        self.assertEqual(r.status_code, 200)
-        self.assertFalse(r.get_json()["git"]["committed"])
-        self.assertIn("index locked", r.get_json()["git"]["detail"])
+        self.assertEqual(r.status_code, 500)
+        self.assertTrue(r.get_json()["error"].startswith("Nothing was saved to voyager1/branches/cpu: "))
+        self.assertIn("index locked", r.get_json()["error"])
+        self.assertFalse((self.store.phase_dir("voyager1") / "branches" / "cpu").exists())
+        self.assertEqual(self.store.pending_paths, [])
 
     def test_missing_checkout_is_a_500_line(self):
         self.unlock()

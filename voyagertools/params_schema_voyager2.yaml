@@ -326,7 +326,7 @@ keys:
     default: false
     label: Publish to Sketchfab
     readonly: true
-    tooltip: "Leave this off: Voyager 2 ignores it, and publishes only from a batch started with Upload to Sketchfab ticked in the Voyager 2 setup window's Advanced settings."
+    tooltip: Voyager 2 ignores this value and publishes only from a batch started with Upload to Sketchfab ticked in the Voyager 2 setup window's Advanced settings, so the editor shows it read only.
 
   - path: voyager2.sketchfab.max_faces
     section: sketchfab
