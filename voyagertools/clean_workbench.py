@@ -412,15 +412,19 @@ def folder_bytes(path: str) -> int:
 
 
 def processing_log_row(path: str, shelf_path: str | None, readable_ids, initials: str, size_bytes: int,
-                       now: Callable[[], str] | None = None) -> dict:
-    """The processing_log row for one deletion, shaped over PROCESSING_LOG_COLUMNS."""
+                       now: Callable[[], str] | None = None, *, compared_with: str = "the Shelf copy") -> dict:
+    """The processing_log row for one deletion, shaped over PROCESSING_LOG_COLUMNS.
+
+    compared_with: the words for the copy the folder matched ("the working copy" for a
+    build on the new places); the default keeps the old places' row exactly.
+    """
     stamp = now() if now else datetime.now(AST).isoformat(timespec="seconds")
     ids = ", ".join(str(r) for r in readable_ids) or "no registry row"
     return {
         "timestamp": stamp, "module": LOG_MODULE, "origin": LOG_ORIGIN,
         "purpose": f"clean workbench by {initials}: {ids}", "status": LOG_STATUS, "duration_s": "",
         "source_uri": path, "destination_uri": shelf_path or "",
-        "notes": f"local copy removed after a name-and-size match with the Shelf copy ({size_bytes} bytes)",
+        "notes": f"local copy removed after a name-and-size match with {compared_with} ({size_bytes} bytes)",
     }
 
 

@@ -217,6 +217,11 @@ class ToolsCase(unittest.TestCase):
         # Never a real driver_client.DriverClient (a real HTTP call, possibly to a live port):
         # a test that cares sets self.driver_answers/self.driver_errors and reads self.driver_calls.
         d.driver_client = lambda: FakeDriverClient(self)
+        # Never the real places settings, batch records or copies index: tests/test_views_new_places.py
+        # gives made-up ones; here a build on the new places is refused because the settings do not read.
+        d.places = lambda: (None, None, "this test gives no 3D places settings")
+        d.batch_records = lambda: []
+        d.working_copies = lambda: []
         d.append_processing_log = self.log_rows.append
         d.run_chunk = lambda psx, label, out_dir: rw.run_chunk_script(psx, label, out_dir, fake=True)
         d.site_name = lambda code: {"MRS": "Meri Shoal", "LBH": "Lang Bank Red Hind FSA"}.get(code, "")
