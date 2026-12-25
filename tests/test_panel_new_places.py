@@ -63,8 +63,8 @@ class PanelTabs(unittest.TestCase):
 
     def test_the_clean_tab_names_the_old_stage_folders(self):
         self.assertIn(">Clean old stage folders</button>", self.page)
-        self.assertIn('title="Show every copy left in the old stage folders with its Shelf check, '
-                      'and delete the copies that may go."', self.page)
+        self.assertIn('title="Show every copy left in the old stage folders and the Voyager 1 stage of the new '
+                      'places with its Shelf or working copy check, and delete the copies that may go."', self.page)
         self.assertNotIn(">Clean workbench<", self.page)
 
     def test_the_driver_settings_tab_names_this_machine_and_the_server(self):

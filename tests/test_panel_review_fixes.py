@@ -48,8 +48,8 @@ LINE_SLACK_PX = 1
 CLEAN_GLYPH = ("VICARIUS lists each Voyager 1 processing folder left in the old stage folder "
                "(defaults.workbench_root in the driver's config/nas.yaml) and offers it for deletion only when its "
                "registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name "
-               "and size. The scan never reads the local folders of batches on the new places, which the Stores "
-               "pane names, nor the edit benches, the VIGIL stage or the transfer ledger.")
+               "and size. Each Voyager 1 folder of a batch on the new places is compared with its working copy "
+               "instead. The scan never reads the edit benches, the VIGIL stage or the transfer ledger.")
 STORES_TAB = ("Show the shared folders that hold working copies, finished seasons and products, their room, add a "
               "place, and switch new batches to the new places. VICARIUS takes the server folders of every batch on "
               "the new places from these stores, never from the Shelf folder of Driver settings.")
@@ -61,10 +61,12 @@ TRIMS = {
     "panel.html": [
         "Show the Voyager 1 and Voyager 2 run switches, the defaults for deleting each finished transect's local "
         "copy and the Voyager 2 space estimates, and change them.",
-        "Show every copy left in the old stage folders with its Shelf check, and delete the copies that may go.",
+        "Show every copy left in the old stage folders and the Voyager 1 stage of the new places with its Shelf "
+        "or working copy check, and delete the copies that may go.",
         CLEAN_GLYPH,
-        "Scan the old stage folders for processing folders and compare each to its Shelf copy on the server. "
-        "VICARIUS lists every difference and offers Delete only when the two copies match.",
+        "Scan the old stage folders and the Voyager 1 stage of the new places for processing folders, and "
+        "compare each to its Shelf copy or working copy on the server. VICARIUS lists every difference and offers "
+        "Delete only when the two copies match.",
         "A rewind takes one timepoint back to before step 1 (the Metashape reconstruction) or step 0 (the frame "
         "extraction), moving its report and frames into the processing folder's _rewind/<stamp>/ folder, taking "
         "its chunk out of the shared project and resetting its status.csv and registry cells with one event each; "
