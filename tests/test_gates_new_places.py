@@ -34,7 +34,9 @@ import places_fixture as pf  # noqa: E402
 HOST = "storage-host"
 
 
-class Gates(unittest.TestCase):
+class NewBuildCase(unittest.TestCase):
+    """One made-up build on the new places with its deposit verified, and the gates' Deps over it."""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="vt-gn-")
         self.b = pf.NewBuild(self.tmp)
@@ -61,6 +63,8 @@ class Gates(unittest.TestCase):
         self.b.restore_env()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+
+class Gates(NewBuildCase):
     def test_gate_compares_frames_with_working_copy(self):
         folder = wg.resolve_folder(self.b.folder, self.deps)
         self.assertEqual(folder.shelf_path, self.b.working)
@@ -123,6 +127,53 @@ class Gates(unittest.TestCase):
         folder = wg.resolve_folder(old, self.deps)
         self.assertEqual(folder.shelf_path, "/volume90/OLD_SHELF_TEST/x/MRS_T1_3D")
         self.assertEqual(folder.copy_words, "the Shelf")
+
+
+class ListBatchesNewPlaces(NewBuildCase):
+    def old_batch(self):
+        """One old batch with a transect folder under the Workbench, its record readable."""
+        folder = os.path.join(self.deps.workbench_root, "batch_20260901-000000", "turn001", "BPT_T1_3D")
+        os.makedirs(folder)
+        Path(folder, "x").write_bytes(b"12")
+        old = {"batch_id": "batch_20260901-000000", "status": "done", "turns": [{"id": 1, "status": "done"}]}
+        self.deps.load_batch = lambda bid: old if bid == old["batch_id"] else self.b.batch
+        return folder
+
+    def test_list_batches_lists_new_places_marked_by_place(self):
+        old_folder = self.old_batch()
+        out = wg.list_batches(self.deps)
+        self.assertEqual([b["batch_id"] for b in out], [pf.BATCH_ID, "batch_20260901-000000"])
+        new, old = out
+        stage = self.b.layout.local_stage_folder(self.b.settings, "voyager1").path
+        self.assertEqual(new["place"], wg.NEW_PLACE_WORDS.format(stage=stage))
+        self.assertIn("new places", new["place"])
+        self.assertEqual(new["layout_version"], 2)
+        folder = new["turns"][0]["folders"][0]
+        self.assertEqual(folder["path"], self.b.folder)
+        self.assertEqual(folder["working_copy"], self.b.working)
+        self.assertEqual(folder["readable_ids"], list(pf.IDS))
+        self.assertIn("old places", old["place"])
+        self.assertEqual(old["turns"][0]["folders"][0]["path"], old_folder)
+
+    def test_new_batch_with_no_folder_on_disk_is_left_out(self):
+        shutil.rmtree(self.b.folder)
+        self.assertEqual(wg.list_batches(self.deps), [])
+
+    def test_new_batch_not_listed_without_places_settings(self):
+        self.deps.places = None
+        self.assertEqual(wg.list_batches(self.deps), [])
+
+    def test_new_batch_without_working_copy_line_lists_none(self):
+        self.deps.copies = []
+        folder = wg.list_batches(self.deps)[0]["turns"][0]["folders"][0]
+        self.assertEqual(folder["working_copy"], "")
+
+    def test_old_batches_listed_exactly_as_before_plus_their_place(self):
+        self.old_batch()
+        self.deps.list_batch_records = None
+        out = wg.list_batches(self.deps)
+        self.assertEqual([b["batch_id"] for b in out], ["batch_20260901-000000"])
+        self.assertEqual(sorted(out[0]), ["batch_id", "place", "run_id", "running", "status", "turns"])
 
 
 class BatchRecords(unittest.TestCase):

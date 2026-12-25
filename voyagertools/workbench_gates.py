@@ -668,13 +668,21 @@ def check_folder(path, deps: Deps, progress=None, cancel=None) -> dict:
 
 # ---- listing -------------------------------------------------------------------
 
+OLD_PLACE_WORDS = "the Workbench on the old places ({root})"
+NEW_PLACE_WORDS = "the Voyager 1 stage on the new places ({stage})"
+
+
 def list_batches(deps: Deps) -> list[dict]:
-    """Every batch under the Workbench that still holds a transect folder, newest first, the running one flagged.
+    """Every batch that still holds a transect folder, on the old places and the new, newest first, the running one flagged.
 
     Returns:
-        [{"batch_id", "running", "status", "run_id", "turns": [{"turn", "turn_id", "turn_status",
+        [{"batch_id", "running", "status", "run_id", "place" (where its folders are, in plain words),
+          "turns": [{"turn", "turn_id", "turn_status",
           "folders": [{"path", "folder", "transect", "readable_ids", "shelf_path", "bytes"}]}]}];
         a batch whose record cannot be read is still listed, with an empty status and no Shelf paths.
+        A batch on the new places (from deps.list_batch_records, placed by the path library)
+        also carries "layout_version": 2, and each of its folders "working_copy", the
+        copy the copies index gives ("" when it gives none); its shelf_path is the same.
     """
     root = os.path.realpath(deps.workbench_root)
     out = []
@@ -687,8 +695,55 @@ def list_batches(deps: Deps) -> list[dict]:
         if turns:
             out.append({"batch_id": batch_id, "running": batch_id == deps.running_batch,
                         "status": str(record.get("status") or ""), "run_id": str(record.get("run_id") or ""),
+                        "place": OLD_PLACE_WORDS.format(root=root), "turns": turns})
+    out += _new_places_batches(deps)
+    return sorted(out, key=lambda batch: batch["batch_id"], reverse=True)
+
+
+def _new_places_batches(deps: Deps) -> list[dict]:
+    """The batches on the new places that still hold a Voyager 1 folder on this machine; [] without settings or records."""
+    try:
+        stage = _new_places_stage(deps) if deps.list_batch_records else None
+    except CheckFailed:
+        return []
+    if stage is None:
+        return []
+    out = []
+    for record in deps.list_batch_records():
+        try:
+            if not isinstance(record, dict) or cw.layout_of(record) != cw.LAYOUT_NEW_PLACES:
+                continue
+        except cw.NewPlacesRefused:
+            continue
+        listed = (_new_places_turn(record, turn, deps) for turn in cw._turns_on_new_places(record))
+        turns = [turn for turn in listed if turn]
+        if turns:
+            batch_id = str(record.get("batch_id") or "")
+            out.append({"batch_id": batch_id, "running": batch_id == deps.running_batch,
+                        "status": str(record.get("status") or ""), "run_id": str(record.get("run_id") or ""),
+                        "place": NEW_PLACE_WORDS.format(stage=stage), "layout_version": cw.LAYOUT_NEW_PLACES,
                         "turns": turns})
     return out
+
+
+def _new_places_turn(record: dict, turn: dict, deps: Deps) -> dict | None:
+    """One turn of a batch on the new places with its folder, or None when the path library gives none on disk."""
+    try:
+        path = cw.build_folder(deps.layout, deps.places, record, turn)
+    except (cw.NewPlacesRefused, TypeError):
+        return None
+    if os.path.islink(path) or not os.path.isdir(path):
+        return None
+    try:
+        working = cw.working_copy_of(deps.layout, deps.places, deps.copies, record, turn)
+    except (cw.NewPlacesRefused, TypeError):
+        working = ""
+    name = os.path.basename(path)
+    folder = {"path": path, "folder": name, "transect": name.removesuffix(cw.PROJECT_SUFFIX),
+              "readable_ids": list(_deposit_entry(turn, name).get("readable_ids") or []),
+              "shelf_path": working, "working_copy": working, "bytes": cw.folder_bytes(path)}
+    return {"turn": str(turn.get("transect_folder") or ""), "turn_id": turn.get("id"),
+            "turn_status": str(turn.get("status") or ""), "folders": [folder]}
 
 
 def _batch_record(batch_id: str, deps: Deps) -> dict:
