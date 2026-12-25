@@ -69,9 +69,8 @@ def add_place_command(args, say: Callable[[str], None]) -> int:
         stores_pane._reserve_gb(args.reserve_gb)
         sentence = confirm_sentence(share, role)
         if not args.apply:
-            root = stores_pane._one_root(share, stores_pane.deps.find_share_roots(share))
-            say(f"{share} is {root} on the storage server; it would join the end of the {role} list with "
-                f"{args.reserve_gb} GB always left free.")
+            found = stores_pane.add_place(share, args.reserve_gb, role, initials, dry_run=True)
+            say(found["line"])
             say(f'{LINE_DRY_RUN} To save it, repeat with --apply --confirm "{sentence}"')
             return EXIT_OK
         if args.confirm != sentence:
@@ -80,6 +79,11 @@ def add_place_command(args, say: Callable[[str], None]) -> int:
         answer = stores_pane.add_place(share, args.reserve_gb, role, initials)
     except stores_pane.StoresError as exc:
         say(f"Refused: {exc}")
+        return EXIT_REFUSED
+    except (ImportError, OSError, RuntimeError) as exc:
+        # The path library turns its own write failure into a refusal, so any of these happened before the save.
+        why = " ".join(str(exc).split())[:300] or type(exc).__name__
+        say(f"The command stopped ({type(exc).__name__}: {why}); nothing was saved.")
         return EXIT_REFUSED
     say(f"{answer['line']} Its write test passed on {answer['root']}; saved by {initials}.")
     return EXIT_OK

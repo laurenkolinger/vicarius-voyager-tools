@@ -38,6 +38,7 @@ class AddPlaceCommand(StoresCase):
         code, lines = self.run_cli()
         self.assertEqual(code, stores_cli.EXIT_OK, lines)
         self.assertIn(NEW_ROOT, lines[0])
+        self.assertIn("position 2 of the finished list", lines[0])
         self.assertIn(SENTENCE, lines[1])
         self.assertEqual((self.tested, self.layout.saves, self.file_bytes()), ([], [], before))
 
@@ -92,6 +93,30 @@ class AddPlaceCommand(StoresCase):
                           (stores_cli.EXIT_REFUSED, stores_cli.EXIT_BAD_ARGUMENTS), reserve)
         self.assertEqual(self.run_cli(role="raw")[0], stores_cli.EXIT_BAD_ARGUMENTS)
         self.assertEqual((asked, self.tested, self.layout.saves, self.file_bytes()), ([], [], [], before))
+
+    def test_dry_run_refuses_what_apply_would_refuse(self):
+        before = self.file_bytes()
+        code, lines = self.run_cli(share="ArchiveA_TEST")
+        self.assertEqual(code, stores_cli.EXIT_REFUSED, lines)
+        self.assertIn("already a place", lines[0])
+        self.found["Archive-11"] = ["/volume97/Archive-11"]
+        code, lines = self.run_cli(share="Archive-11")
+        self.assertEqual(code, stores_cli.EXIT_REFUSED, lines)
+        self.assertEqual((self.tested, self.layout.saves, self.file_bytes()), ([], [], before))
+
+    def test_an_error_that_is_not_a_refusal_ends_in_one_sentence(self):
+        before = self.file_bytes()
+        for error in (RuntimeError("the driver's reading cache is not there"), ImportError("no module driver.remote"),
+                      OSError(28, "No space left on device")):
+            def raising(place, error=error):
+                raise error
+            stores_cli.stores_pane.deps.candidate_write_test = raising
+            code, lines = self.run_cli("--apply", "--confirm", SENTENCE)
+            self.assertEqual(code, stores_cli.EXIT_REFUSED, lines)
+            self.assertEqual(len(lines), 1)
+            self.assertIn("nothing was saved", lines[0])
+            self.assertIn(type(error).__name__, lines[0])
+        self.assertEqual((self.layout.saves, self.file_bytes()), ([], before))
 
     def test_a_settings_file_changed_under_the_command_is_refused(self):
         def changing_test(place):
