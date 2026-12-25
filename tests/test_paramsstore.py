@@ -852,6 +852,8 @@ class CommitAndPushTests(_StoreCase):
 
     def test_stages_only_written_paths_commits_and_pushes(self):
         self.store.save_default("voyager1", self.changed(processing__use_gpu=False), "d", "LO")
+        self.assertEqual(self.git.subcommands(), ["status"], "a save asks git only whether the checkout is settled")
+        self.git.calls.clear()
         result = self.store.commit_and_push("chore: bump voyager1 default to v1.1.0")
         self.assertEqual(result["committed"], True)
         self.assertEqual(result["pushed"], True)
@@ -869,6 +871,7 @@ class CommitAndPushTests(_StoreCase):
 
     def test_explicit_paths_override_pending(self):
         self.store.save_default("voyager1", self.changed(processing__use_gpu=False), "d", "LO")
+        self.git.calls.clear()
         result = self.store.commit_and_push("msg", paths=["CHANGELOG.md"])
         self.assertEqual(self.git.calls[0][0], ["add", "--", "CHANGELOG.md"])
         self.assertEqual(result["paths"], ["CHANGELOG.md"])
@@ -918,6 +921,7 @@ class CommitAndPushTests(_StoreCase):
 
     def test_empty_message_rejected(self):
         self.store.save_custom("voyager1", "RUN_A", self.values(), "LO")
+        self.git.calls.clear()
         for bad in ["", "   ", None, 3]:
             with self.assertRaises((ValueError, TypeError), msg=repr(bad)):
                 self.store.commit_and_push(bad)
@@ -1118,7 +1122,12 @@ class Voyager2SchemaTests(_SchemaRules, unittest.TestCase):
         flat = ps.flatten(defaults)
         self.assertEqual(sorted(flat), sorted(self.keys))
         for path, value in flat.items():
-            self.assertEqual(self.keys[path]["default"], value, path)
+            schema_default = self.keys[path]["default"]
+            if isinstance(schema_default, str) and schema_default.startswith("~/"):
+                # A path under the home folder of the account that runs Voyager 2.
+                self.assertTrue(value.startswith("/") and value.endswith(schema_default[1:]), path)
+                continue
+            self.assertEqual(schema_default, value, path)
         self.assertEqual(ps.validate_values("voyager2", defaults), [])
 
 
