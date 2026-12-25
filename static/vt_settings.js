@@ -68,14 +68,13 @@
 
   /* ---- pure helpers (exported to node) ------------------------------------ */
 
-  // shelfGlyphTip(root): the Shelf copy heading tooltip, naming the Shelf folder the
-  // desktop reports (payload.shelf_root) when it is a string, and the rule that an edit
-  // of a build in the working store goes back over its working copy whatever the setting.
+  // shelfGlyphTip(root): the Shelf copy heading tooltip, saying where the Shelf is (the
+  // folder the desktop reports as payload.shelf_root, when it is a string) and who may
+  // write there; the line under the heading says which builds follow the setting.
   function shelfGlyphTip(root) {
     var folder = typeof root === "string" ? root.trim() : "";
-    return "VICARIUS applies this setting only to an edited build that sits on the Shelf, " +
-      (folder ? folder + " on the server, " : "") + "a build made before the new places. " +
-      "An edited build from the working store always goes back over its working copy, whatever this says.";
+    return "The Shelf is the server folder " + (folder ? folder + " " : "") + "where builds made before the " +
+      "new places sit; the account driver_svc may rename and write inside it.";
   }
 
   function esc(s) {

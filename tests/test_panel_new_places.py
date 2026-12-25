@@ -136,9 +136,14 @@ class ShelfCopyPane(unittest.TestCase):
 
     def test_the_glyph_says_what_the_setting_still_governs(self):
         page = text(TEMPLATES / "panes_settings.html")
-        self.assertIn("VICARIUS applies this setting only to an edited build that sits on the Shelf, a build made "
-                      "before the new places.", page)
+        self.assertIn("The Shelf is the server folder where builds made before the new places sit; the account "
+                      "driver_svc may rename and write inside it.", page)
         self.assertNotIn("The Shelf is the NAS folder where finished reconstructions wait.", page)
+
+    def test_the_pane_says_in_a_line_which_builds_it_governs(self):
+        page = text(TEMPLATES / "panes_settings.html")
+        self.assertIn('<p class="vt-line" data-vt="shelf-scope">Only builds on the Shelf follow this setting; an edit '
+                      'of a build in the working store goes back over its working copy.</p>', page)
 
     def test_the_run_settings_glyph_drops_the_workbench(self):
         page = text(TEMPLATES / "panes_settings.html")
@@ -146,20 +151,17 @@ class ShelfCopyPane(unittest.TestCase):
         self.assertNotIn("Workbench removal defaults", page)
 
     @unittest.skipUnless(NODE, "node is not installed on this box")
-    def test_the_glyph_tip_names_the_shelf_folder_and_the_working_copy_rule(self):
+    def test_the_glyph_tip_names_the_shelf_folder(self):
         tip = node(STATIC / "vt_settings.js", "return h.shelfGlyphTip('/volume5/Archive10_20TB/driver_deposits');")
-        self.assertEqual(tip, "VICARIUS applies this setting only to an edited build that sits on the Shelf, "
-                              "/volume5/Archive10_20TB/driver_deposits on the server, a build made before the new "
-                              "places. An edited build from the working store always goes back over its working "
-                              "copy, whatever this says.")
+        self.assertEqual(tip, "The Shelf is the server folder /volume5/Archive10_20TB/driver_deposits where builds "
+                              "made before the new places sit; the account driver_svc may rename and write inside it.")
 
     @unittest.skipUnless(NODE, "node is not installed on this box")
     def test_the_glyph_tip_without_a_folder_and_with_garbage(self):
         bare = node(STATIC / "vt_settings.js", "return [h.shelfGlyphTip(''), h.shelfGlyphTip(null), "
                                                 "h.shelfGlyphTip({a: 1})];")
-        expected = ("VICARIUS applies this setting only to an edited build that sits on the Shelf, a build made "
-                    "before the new places. An edited build from the working store always goes back over its "
-                    "working copy, whatever this says.")
+        expected = ("The Shelf is the server folder where builds made before the new places sit; the account "
+                    "driver_svc may rename and write inside it.")
         self.assertEqual(bare, [expected, expected, expected])
 
     def test_the_field_tip_names_a_build_on_the_shelf(self):
