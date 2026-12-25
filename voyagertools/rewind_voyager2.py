@@ -43,6 +43,8 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 
+from . import clean_workbench
+
 AST = timezone(timedelta(hours=-4))
 TARGET_BEFORE_STEP2 = "before_step2"
 TARGET_WORDS = "before Voyager 2"
@@ -180,8 +182,20 @@ def _recorded_outputs(rows: list[dict], facts_of: Mapping[str, Mapping[str, str]
     return found
 
 
-def _shelf_folder(recorded: list[tuple[str, str]], transect: str, shelf_host: str, shelf_root: str) -> str | None:
+NEW_STORE_REFUSAL = ("The Voyager 2 output of {rid} is {location} in the {store} store of the new places; a rewind "
+                     "before Voyager 2 renames only a Shelf output folder of a build on the old places, so nothing "
+                     "was renamed.")
+UNSAFE_REFUSAL = ("The Voyager 2 output of {rid} reads {location}, which cannot be read safely as a folder, so "
+                  "nothing was renamed.")
+
+
+def _shelf_folder(recorded: list[tuple[str, str]], transect: str, shelf_host: str, shelf_root: str, *,
+                  is_new_store: Callable | None = None) -> str | None:
     """The one Shelf output folder the rows record (from _recorded_outputs), validated; None when none is recorded.
+
+    is_new_store: location -> a store path or None (clean_workbench.store_path_test); an
+    output in a store of the new places is refused with its own sentence. None keeps
+    the old refusals exactly.
 
     Raises:
         Voyager2Refused: a local path, rows that disagree, an unknown or
@@ -190,6 +204,12 @@ def _shelf_folder(recorded: list[tuple[str, str]], transect: str, shelf_host: st
     """
     found = {}
     for rid, location in recorded:
+        store = is_new_store(location) if is_new_store is not None else None
+        if store:
+            name = clean_workbench.store_name(store)
+            if name is None:
+                raise Voyager2Refused(UNSAFE_REFUSAL.format(rid=rid, location=location))
+            raise Voyager2Refused(NEW_STORE_REFUSAL.format(rid=rid, location=location, store=name))
         match = LOCATION_PATTERN.match(location)
         if not match:
             raise Voyager2Refused(f"The Voyager 2 output of {rid} is still on this machine at {location}; it was "
@@ -239,7 +259,7 @@ def _row_plan(row: Mapping, facts: Mapping[str, str], shelf_host: str, old: str 
             "facts_cleared": sorted(k for k, v in facts.items() if v), "console_log": console}
 
 
-def plan(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None) -> dict:
+def plan(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None, is_new_store=None) -> dict:
     """What a rewind before Voyager 2 would do, without doing it (the dry run).
 
     Parameters:
@@ -247,6 +267,7 @@ def plan(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None) -> di
         registry_mod: the registry library.
         shelf_host, shelf_root: nas.yaml's host and defaults.shelf_root.
         stamp: the compact stamp the predicted archive name carries (now when None).
+        is_new_store: see _shelf_folder; None keeps the old refusals exactly.
 
     Returns:
         {"readable_id", "target", "target_words", "transect", "rows": [_row_plan],
@@ -262,7 +283,8 @@ def plan(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None) -> di
     facts_of = {_text(r, "readable_id"): _section(registry_mod, _text(r, "readable_id"), FACT_SECTION)
                 for r in transect_rows(row, registry_mod)}
     affected = [r for r in transect_rows(row, registry_mod) if has_result(r, facts_of[_text(r, "readable_id")])]
-    folder = _shelf_folder(_recorded_outputs(affected, facts_of), transect, shelf_host, shelf_root)
+    folder = _shelf_folder(_recorded_outputs(affected, facts_of), transect, shelf_host, shelf_root,
+                           is_new_store=is_new_store)
     archive_to = f"{folder}{ARCHIVE_INFIX}{stamp or _now().strftime(COMPACT_FORMAT)}" if folder else None
     rows = [_row_plan(r, facts_of[_text(r, "readable_id")], shelf_host, folder, archive_to) for r in affected]
     chosen = has_result(row, facts_of[_text(row, "readable_id")])
@@ -272,13 +294,14 @@ def plan(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None) -> di
             "warnings": [], "empty": not chosen}
 
 
-def plan_or_refuse(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None) -> dict:
+def plan_or_refuse(readable_id, registry_mod, *, shelf_host, shelf_root, stamp=None, is_new_store=None) -> dict:
     """The dry run after every refusal: the plan, or Voyager2Refused naming why nothing can run."""
     row = _row(readable_id, registry_mod)
     why = _blocker(transect_rows(row, registry_mod), registry_mod)
     if why:
         raise Voyager2Refused(why)
-    the_plan = plan(readable_id, registry_mod, shelf_host=shelf_host, shelf_root=shelf_root, stamp=stamp)
+    the_plan = plan(readable_id, registry_mod, shelf_host=shelf_host, shelf_root=shelf_root, stamp=stamp,
+                    is_new_store=is_new_store)
     if the_plan["empty"]:
         raise Voyager2Refused(f"{readable_id} has no Voyager 2 result to rewind.")
     return the_plan
@@ -302,7 +325,7 @@ def _rename(archive_fn: Callable, folder: str | None) -> str | None:
 
 
 def apply(readable_id, registry_mod, actor, initials, archive_fn: Callable, *, shelf_host, shelf_root,
-          confirm_vigil=False, stamp=None) -> dict:
+          confirm_vigil=False, stamp=None, is_new_store=None) -> dict:
     """Carry out a rewind before Voyager 2 on the whole transect.
 
     Order: the refusals; the plan (an empty plan is refused); the VIGIL guard;
@@ -312,7 +335,7 @@ def apply(readable_id, registry_mod, actor, initials, archive_fn: Callable, *, s
     set_facts blanking the voyager2 facts.
 
     Parameters:
-        readable_id, registry_mod, shelf_host, shelf_root, stamp: as in plan().
+        readable_id, registry_mod, shelf_host, shelf_root, stamp, is_new_store: as in plan().
         actor: "voyager_tools:<INITIALS>".
         initials: the operator's initials, named in the note.
         archive_fn: the Shelf rename (driver phase2.archive_output bound to its ssh and Shelf root).
@@ -328,7 +351,8 @@ def apply(readable_id, registry_mod, actor, initials, archive_fn: Callable, *, s
     """
     _check_actor(actor)
     _check_initials(initials, registry_mod)
-    the_plan = plan_or_refuse(readable_id, registry_mod, shelf_host=shelf_host, shelf_root=shelf_root, stamp=stamp)
+    the_plan = plan_or_refuse(readable_id, registry_mod, shelf_host=shelf_host, shelf_root=shelf_root, stamp=stamp,
+                              is_new_store=is_new_store)
     refs = the_plan["vigil_references"]
     if refs and confirm_vigil is not True:
         named = "; ".join(f"{r['readable_id']} {r['key']} {r['value']}" for r in refs)

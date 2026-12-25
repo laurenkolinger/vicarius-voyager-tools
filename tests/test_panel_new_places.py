@@ -63,8 +63,8 @@ class PanelTabs(unittest.TestCase):
 
     def test_the_clean_tab_names_the_old_stage_folders(self):
         self.assertIn(">Clean old stage folders</button>", self.page)
-        self.assertIn('title="Show every copy left in the old stage folders with its Shelf check, '
-                      'and delete the copies that may go."', self.page)
+        self.assertIn('title="Show every copy left in the old stage folders and the Voyager 1 stage of the new '
+                      'places with its Shelf or working copy check, and delete the copies that may go."', self.page)
         self.assertNotIn(">Clean workbench<", self.page)
 
     def test_the_driver_settings_tab_names_this_machine_and_the_server(self):
@@ -96,17 +96,19 @@ class CleanPane(unittest.TestCase):
 
     def test_the_heading_glyph_and_button_name_the_old_stage_folders(self):
         self.assertIn('<h2 id="vt-workbench-h">Clean old stage folders</h2>', self.page)
-        self.assertIn("The scan never reads the local folders of batches on the new places, which the Stores pane "
-                      "names,", self.page)
+        self.assertIn("or for a batch on the new places its working copy, matches it file for file by name and size.",
+                      self.page)
+        self.assertNotIn("The scan never reads the local folders of batches on the new places", self.page)
         self.assertIn(">Scan old stage folders</button>", self.page)
         self.assertNotIn("Scan the Workbench", self.page)
         self.assertNotIn("The Workbench is the local folder", self.page)
 
     def test_the_script_lines_name_the_old_stage_folders(self):
-        for line in ("Scanning the old stage folders and asking the Shelf for the listing of each folder...",
+        for line in ("Scanning the old stage folders and the new places, and asking the server for the listing of "
+                     "each folder...",
                      '"Old stage folders: "', "No old stage folder is configured.",
                      "No processing folder in the old stage folders.",
-                     "Press Scan old stage folders to list them and compare each to the Shelf."):
+                     "Press Scan old stage folders to list them and compare each to its Shelf copy or working copy."):
             self.assertIn(line, self.script)
         for old in ("Scanning the Workbench", "Workbench roots:", "under the Workbench roots",
                     "Press Scan the Workbench", "No Workbench root configured."):

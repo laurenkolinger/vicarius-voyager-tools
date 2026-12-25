@@ -53,6 +53,8 @@ STATUS_RESERVED = "reserved by a Voyager 2 turn"
 STATUS_NOT_DEPOSITED = "not deposited yet"
 STATUS_DEPOSITED = "deposited and verified"
 PLACE_WORDS = "Voyager 2 stage"
+# The location cells that place a row's build: either on a store of the new places makes it a build on them.
+NEW_PLACES_COLUMNS = ("processing_location", "output_location")
 
 
 def _require_stage(stage_root) -> str:
@@ -251,7 +253,7 @@ def _live_paths(item: Mapping) -> list[str]:
 
 
 def plan_item(item: Mapping, rows, facts_fn: Callable, local_snapshot_fn: Callable, remote_snapshot_fn: Callable,
-              is_live_fn: Callable) -> dict:
+              is_live_fn: Callable, *, is_new_store: Callable | None = None) -> dict:
     """What the tool knows about one found stage folder and whether it may be deleted.
 
     Parameters:
@@ -259,6 +261,9 @@ def plan_item(item: Mapping, rows, facts_fn: Callable, local_snapshot_fn: Callab
         rows: every registry row.
         facts_fn(readable_id) -> {section: {key: {"value": ...}}}.
         local_snapshot_fn, remote_snapshot_fn, is_live_fn: as in clean_workbench.plan_folder.
+        is_new_store: as in clean_workbench.plan_folder: rows whose processing or output
+            location lies in a store of the new places describe a build on them, so this
+            old stage folder is never judged by them. None keeps the old reading exactly.
 
     Returns:
         {"path", "name", "kind", "readable_ids", "shelf_path", "status",
@@ -274,6 +279,10 @@ def plan_item(item: Mapping, rows, facts_fn: Callable, local_snapshot_fn: Callab
     if not matched:
         plan.update(status=cw.STATUS_NO_ROW, detail="No registry row names this folder; look at it by hand first.")
         return plan
+    on_new = cw.rows_on_new_places(matched, is_new_store, NEW_PLACES_COLUMNS)
+    if on_new:
+        plan.update(status=cw.STATUS_NOT_SHELVED, detail=on_new)
+        return plan
     owner = _reservation(matched, facts_fn)
     if owner:
         plan.update(status=STATUS_RESERVED,
@@ -288,16 +297,18 @@ def plan_item(item: Mapping, rows, facts_fn: Callable, local_snapshot_fn: Callab
 
 
 def plan(stage_root, rows, facts_fn: Callable, local_snapshot_fn: Callable, remote_snapshot_fn: Callable,
-         is_live_fn: Callable, find_fn: Callable = find_stage_folders) -> dict:
+         is_live_fn: Callable, find_fn: Callable = find_stage_folders, *, is_new_store: Callable | None = None) -> dict:
     """The Voyager 2 stage table: one plan per working copy and output folder.
+
+    is_new_store: see plan_item; None keeps the old reading exactly.
 
     Returns:
         {"root": the stage root, "folders": [plan_item dicts], "problems": [sentences]}.
     """
     root = _require_stage(stage_root)
     found = find_fn(root)
-    plans = [plan_item(item, rows, facts_fn, local_snapshot_fn, remote_snapshot_fn, is_live_fn)
-             for item in found["folders"]]
+    plans = [plan_item(item, rows, facts_fn, local_snapshot_fn, remote_snapshot_fn, is_live_fn,
+                       is_new_store=is_new_store) for item in found["folders"]]
     return {"root": root, "folders": plans, "problems": found["problems"]}
 
 

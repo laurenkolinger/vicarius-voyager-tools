@@ -67,7 +67,7 @@ URL_PREFIX = "/voyager-tools"
 MODULE_SLUG = "voyager_tools"
 DISPLAY_NAME = "Atlas control panel"
 UI_STYLE = "voyager_tools"
-ASSET_VERSION = "20261225b"
+ASSET_VERSION = "20261225c"
 ROOT_SECTION_PREFIX = '<section class="voyager-tools"'
 STATIC_JS = "voyager_tools.js"
 STATIC_SETTINGS_JS = "vt_settings.js"  # the settings and desktop panes (program C spec 5.3)
@@ -157,6 +157,13 @@ JOB_BENCH_KEY = "edit_bench"
 REWIND_TARGETS = rewind.TARGETS + (rewind_voyager2.TARGET_BEFORE_STEP2,)
 REWIND_TARGET_WORDS = dict(rewind.TARGET_WORDS, **{rewind_voyager2.TARGET_BEFORE_STEP2: rewind_voyager2.TARGET_WORDS})
 PHASE_VOYAGER1, PHASE_VOYAGER2 = "voyager1", "voyager2"
+# The driver's batch records (runs/<batch id>/batch.json), read with the driver's own reader.
+DRIVER_RUNS_DIR = DRIVER_CLONE / "runs"
+WHY_NO_BATCH_RECORDS = ("The driver's batch records could not be read ({reason}); VICARIUS removes nothing of a "
+                        "build on the new places until they can.")
+NEW_STAGE_LABEL = "the Voyager 1 stage folder of the new places"
+WHY_NO_WORKING_COPIES = ("The working copy lines of the copies index could not be read ({reason}); VICARIUS "
+                         "removes nothing of a build on the new places until they can.")
 SPOT_REDO_PHASES = (PHASE_VOYAGER1, PHASE_VOYAGER2)
 CONFIRM_VIGIL_KEY = "confirm_vigil"
 
@@ -457,6 +464,38 @@ def _place_share_default(name) -> str:
         return ""
 
 
+def _places_default() -> tuple:
+    """(path library, 3D places settings, "") read through the path library, or (library or None, None, why)."""
+    try:
+        layout = _layout_module()
+    except (ImportError, SyntaxError) as exc:
+        return None, None, f"the path library in {REGISTRY_LIB_DIR} could not be loaded: {exc}"
+    try:
+        return layout, layout.load_settings(), ""
+    except (layout.LayoutError, OSError, ValueError, TypeError) as exc:
+        return layout, None, str(exc)
+
+
+def _batch_records_default() -> list[dict]:
+    """Every driver batch record, each read with the driver's own reader (driver.state.load_batch).
+
+    A record that does not open, parse or have the shape comes back as the
+    stand-in clean_workbench.read_batch_records makes, naming its file, so the
+    cleaners hold every folder while it is there.
+
+    Raises:
+        OSError: the driver's runs folder cannot be listed.
+    """
+    if not DRIVER_RUNS_DIR.is_dir():
+        raise OSError(f"{DRIVER_RUNS_DIR} is not a folder")
+    return clean_workbench.read_batch_records(DRIVER_RUNS_DIR, _driver_module("state").load_batch)
+
+
+def _working_copies_default() -> list[dict]:
+    """The current working copy lines of the copies index, through the registry library (registry.copies_for)."""
+    return list(deps.registry().copies_for(what=clean_workbench.COPY_WHAT_WORKING))
+
+
 def _record_setting_refused(phase, key, old_version, new_version, by, reason) -> str:
     """The default record_setting: a host with no settings history refuses every parameter save."""
     raise RuntimeError(PARAMS_HISTORY_ONLY_ON_DESKTOP)
@@ -489,6 +528,13 @@ class Deps:
     runs pane; a test returns a fake); scale_backfill() -> the scale
     backfill tool module (vicarius/_METADATA/3d/tools/scale_backfill.py),
     the Atlas edit tab's "Bring manual edit scales into the registry".
+    The store check of the cleaner, manual edit and rewind routes reads
+    three more: places() -> (path library, 3D places settings, "") or
+    (library or None, None, why they could not be read); batch_records()
+    -> every driver batch record, read with the driver's own reader;
+    working_copies() -> the current working copy lines of the copies
+    index, read through the registry library. Either of the last two may
+    raise; a build on the new places is then refused with one sentence.
     """
 
     def __init__(self):
@@ -518,6 +564,9 @@ class Deps:
         self.recover_restarts: Callable[[list], list] = _recover_restarts_default
         self.manual_edit_deps: Callable = _manual_edit_deps_default
         self.driver_client: Callable = driver_client.DriverClient
+        self.places: Callable[[], tuple] = _places_default
+        self.batch_records: Callable[[], list] = _batch_records_default
+        self.working_copies: Callable[[], list] = _working_copies_default
 
 
 deps = Deps()
@@ -947,25 +996,128 @@ def api_scale_backfill_apply():
 
 # --- tool 2: clean workbench --------------------------------------------------------------
 
+def _reason(exc: BaseException) -> str:
+    """An exception as one clause for a refusal sentence."""
+    return str(exc).strip().rstrip(".") or type(exc).__name__
+
+
+def _new_places(need_builds: bool = True) -> dict:
+    """The store check's inputs for one request, each read through its seam.
+
+    Parameters:
+        need_builds: also read the driver's batch records and the copies
+            index lines (the Workbench cleaner); False reads the places
+            settings alone (the rewinds and the manual edit fence).
+    Returns:
+        {"layout", "settings", "error" (why the settings did not read),
+         "is_new_store" (clean_workbench.store_path_test, or None when the
+         settings did not read, which judges an old build exactly as
+         before), "stage" (the Voyager 1 stage folder of the new places or
+         None), "fence" ([(label, folder)] the old walk never enters),
+         "batches" (the records with the shape), "copies", "refusal" (""
+         when every input read, else the one sentence that refuses a build
+         on the new places), "hold" ("" when every batch record read and has
+         the shape, else the one sentence that holds every folder of the
+         Clean pane, old and new, at the scan and at the click)}.
+    """
+    layout, settings, error = deps.places()
+    out = {"layout": layout, "settings": settings, "error": error, "is_new_store": None, "stage": None,
+           "fence": [], "batches": [], "copies": [], "refusal": "", "hold": ""}
+    records = _batch_inputs() if need_builds else {}
+    out["hold"] = records.get("hold", "")
+    if settings is None:
+        out["refusal"] = clean_workbench.places_error_sentence(error)
+        return out
+    out["is_new_store"] = clean_workbench.store_path_test(layout, settings)
+    try:
+        stage = os.path.normpath(layout.local_stage_folder(settings, clean_workbench.VOYAGER1_STAGE).path)
+        out["fence"] = [(NEW_STAGE_LABEL, stage)] + clean_workbench.new_places_exclusions(layout, settings)
+    except (layout.LayoutError, TypeError, ValueError) as exc:
+        out["refusal"] = clean_workbench.places_error_sentence(_reason(exc))
+        return out
+    out["stage"] = stage
+    if need_builds:
+        out.update(records)
+        if not out["refusal"]:
+            out.update(_copies_input())
+    return out
+
+
+def _batch_inputs() -> dict:
+    """{"batches", "hold"} from the driver's batch records, or {"refusal"} when they cannot be listed.
+
+    Every record is judged once (clean_workbench.split_batch_records): the ones with the
+    shape go on; any other makes the hold sentence.
+    """
+    try:
+        items = list(deps.batch_records())
+    except Exception as exc:  # noqa: BLE001  (any reader failure refuses every build on the new places)
+        return {"refusal": WHY_NO_BATCH_RECORDS.format(reason=_reason(exc))}
+    batches, unreadable = clean_workbench.split_batch_records(items)
+    return {"batches": batches, "hold": clean_workbench.hold_sentence(unreadable)}
+
+
+def _copies_input() -> dict:
+    """{"copies"}: the working copy lines of the copies index, or {"refusal"} with the sentence why not."""
+    try:
+        return {"copies": list(deps.working_copies())}
+    except Exception as exc:  # noqa: BLE001  (the registry library's error classes all mean: the index did not read)
+        return {"refusal": WHY_NO_WORKING_COPIES.format(reason=_reason(exc))}
+
+
+def _old_walk_fence(places: Mapping, roots) -> list:
+    """The new places folders that lie inside an old stage folder, so the old walk skips them; [] in the usual case."""
+    return [(label, path) for label, path in places["fence"] if any(_inside_real(path, root) for root in roots)]
+
+
+def _scan_new_places(places: Mapping, registry) -> dict:
+    """The Voyager 1 builds on the new places: {"stage", "folders", "problems"}; one sentence when an input did not read."""
+    if places["refusal"]:
+        return {"stage": places["stage"], "folders": [], "problems": [places["refusal"]]}
+    found = clean_workbench.plan_new_builds(places["layout"], places["settings"], places["batches"],
+                                            places["copies"], deps.local_snapshot, deps.remote_snapshot,
+                                            registry.run_is_live)
+    return dict(found, folders=clean_workbench.hold_rows(found["folders"], places["hold"]), stage=places["stage"])
+
+
+def _held_scan(result: dict, hold: str) -> dict:
+    """The scan answer with no folder offered in any section and the hold sentence first, while `hold` is set."""
+    if not hold:
+        return result
+    result["folders"] = clean_workbench.hold_rows(result.get("folders"), hold)
+    stage = result.get("voyager2_stage")
+    if isinstance(stage, dict):
+        stage["folders"] = clean_workbench.hold_rows(stage.get("folders"), hold)
+    result["problems"] = [hold] + list(result.get("problems") or [])
+    return result
+
+
 @voyager_tools_bp.route("/api/workbench", methods=["GET"])
 @guarded
 def api_workbench():
-    """Every processing folder under the old stage folders (the Workbench roots) with its Shelf comparison."""
+    """Every processing folder under the old stage folders (Shelf comparison) and of the builds on the new places
+    (working copy comparison)."""
     registry = deps.registry()
     roots = deps.workbench_roots()
+    places = _new_places()
+    new_places = _scan_new_places(places, registry)
     if not roots:
-        return jsonify({"roots": [], "folders": [], "excluded": [], "voyager2_stage": None,
-                        "problems": ["No old stage folder is configured in the driver's config/nas.yaml "
-                                     "(defaults.workbench_root)."]})
+        return jsonify(_held_scan({"roots": [], "folders": [], "excluded": [], "voyager2_stage": None,
+                                   "new_places": new_places,
+                                   "problems": ["No old stage folder is configured in the driver's config/nas.yaml "
+                                                "(defaults.workbench_root)."]}, places["hold"]))
     layout = deps.stage_layout()
     rows = registry.load()
     result = clean_workbench.plan(roots, rows, deps.local_snapshot, deps.remote_snapshot, registry.run_is_live,
-                                  exclude_roots=layout["excluded"])
+                                  exclude_roots=layout["excluded"] + _old_walk_fence(places, roots),
+                                  is_new_store=places["is_new_store"])
     stage = layout.get("voyager2_stage")
     result["voyager2_stage"] = (clean_voyager2_stage.plan(stage, rows, registry.fact_sections, deps.local_snapshot,
-                                                          deps.remote_snapshot, registry.run_is_live)
+                                                          deps.remote_snapshot, registry.run_is_live,
+                                                          is_new_store=places["is_new_store"])
                                 if stage else None)
-    return jsonify(result)
+    result["new_places"] = new_places
+    return jsonify(_held_scan(result, places["hold"]))
 
 
 def _inside_real(path: str, root: str | None) -> bool:
@@ -976,7 +1128,7 @@ def _inside_real(path: str, root: str | None) -> bool:
     return real != base and real.startswith(base.rstrip("/") + "/")
 
 
-def _delete_stage_copy(path: str, stage: str, initials: str, registry) -> dict:
+def _delete_stage_copy(path: str, stage: str, initials: str, registry, is_new_store=None) -> dict:
     """Remove one Voyager 2 stage copy after its plan is redone: {deleted, bytes, kind, log_row, problems}.
 
     A working copy inside a batch's own run folder (clean_voyager2_stage.turn_of) goes through
@@ -984,7 +1136,9 @@ def _delete_stage_copy(path: str, stage: str, initials: str, registry) -> dict:
     deposit passed a strict verify, no live job or engine, the results folder never touched);
     this process never deletes it directly. A loose working copy no batch owns keeps the local
     anchored delete_folder path. An output folder is never offered here at all: _plan_output's
-    own deletable stays False, so the check above already refuses it.
+    own deletable stays False, so the check above already refuses it. is_new_store
+    (clean_workbench.store_path_test, or None) keeps a copy whose rows sit in a store of the
+    new places from being judged against the Shelf.
     """
     try:
         real, kind = clean_voyager2_stage.anchored(path, stage)
@@ -992,7 +1146,7 @@ def _delete_stage_copy(path: str, stage: str, initials: str, registry) -> dict:
         raise RequestError(str(exc))
     item = {"path": real, "name": os.path.basename(real), "kind": kind, "test": False}
     folder = clean_voyager2_stage.plan_item(item, registry.load(), registry.fact_sections, deps.local_snapshot,
-                                            deps.remote_snapshot, registry.run_is_live)
+                                            deps.remote_snapshot, registry.run_is_live, is_new_store=is_new_store)
     if not folder["deletable"]:
         raise RequestError(f"{real} is not deletable: {folder['detail']}", HTTP_CONFLICT, {"folder": folder})
     owned = clean_voyager2_stage.turn_of(real, stage) if kind == clean_voyager2_stage.KIND_WORKING_COPY else None
@@ -1026,6 +1180,49 @@ def _append_log(row: Mapping) -> list[str]:
     return []
 
 
+def _is_new_build_path(path: str, places: Mapping, roots) -> bool:
+    """Whether a delete names a folder of a build on the new places.
+
+    True inside the Voyager 1 stage folder of the new places; True too for an absolute
+    path outside every old stage folder when the places settings did not read, so such a
+    path is refused (400, as any path outside the old stage folders is) with the places
+    sentence that says why.
+    """
+    if not os.path.isabs(path):
+        return False
+    if places["stage"]:
+        return _inside_real(path, places["stage"])
+    return bool(places["refusal"]) and not any(_inside_real(path, root) for root in roots)
+
+
+def _delete_new_build(path: str, places: Mapping, initials: str, registry) -> dict:
+    """Remove one Voyager 1 folder of a build on the new places after its working copy comparison is redone.
+
+    Returns:
+        {deleted, bytes, working_copy, log_row, problems}.
+    Raises:
+        RequestError: 409 with one sentence when an input did not read, the folder is not
+            provably the build's own, it differs from its working copy, or it is processing;
+            500 when the removal fails.
+    """
+    if places["refusal"]:
+        raise RequestError(places["refusal"], HTTP_CONFLICT)
+    try:
+        result = clean_workbench.delete_new_build(path, places["layout"], places["settings"], places["batches"],
+                                                  places["copies"], deps.local_snapshot, deps.remote_snapshot,
+                                                  registry.run_is_live, deps.rmtree)
+    except ValueError as exc:  # NewPlacesRefused is a ValueError too: every refusal is a conflict here
+        raise RequestError(str(exc), HTTP_CONFLICT)
+    except OSError as exc:
+        raise RequestError(str(exc), HTTP_SERVER_ERROR)
+    found = result["plan"]
+    row = clean_workbench.processing_log_row(result["deleted"], result["working_copy"], found["readable_ids"],
+                                             initials, result["bytes"], deps.now_iso,
+                                             compared_with=f"the working copy {result['working_copy']}")
+    return {"deleted": result["deleted"], "bytes": result["bytes"], "working_copy": result["working_copy"],
+            "log_row": row, "problems": _append_log(row)}
+
+
 @voyager_tools_bp.route("/api/workbench/delete", methods=["POST"])
 @guarded
 def api_workbench_delete():
@@ -1038,20 +1235,28 @@ def api_workbench_delete():
     roots = deps.workbench_roots()
     layout = deps.stage_layout()
     stage = layout.get("voyager2_stage")
+    places = _new_places()
+    if places["hold"]:  # a batch record that cannot be read may claim any folder: nothing is removed
+        raise RequestError(places["hold"], HTTP_CONFLICT)
     if os.path.isabs(path) and _inside_real(path, stage):
-        result = _delete_stage_copy(path, stage, initials, registry)
+        result = _delete_stage_copy(path, stage, initials, registry, places["is_new_store"])
         return jsonify({"ok": True, **result})
+    if _is_new_build_path(path, places, roots):
+        if not places["stage"]:  # the settings did not read: refused as a path outside the old stage folders is
+            raise RequestError(places["refusal"])
+        return jsonify({"ok": True, **_delete_new_build(path, places, initials, registry)})
+    excluded = layout["excluded"] + _old_walk_fence(places, roots)
     try:
-        real = clean_workbench.anchored(path, roots, exclude_roots=layout["excluded"])
+        real = clean_workbench.anchored(path, roots, exclude_roots=excluded)
     except (TypeError, ValueError) as exc:
         raise RequestError(str(exc))
     folder = clean_workbench.plan_folder(real, registry.load(), deps.local_snapshot, deps.remote_snapshot,
-                                         registry.run_is_live)
+                                         registry.run_is_live, is_new_store=places["is_new_store"])
     if not folder["deletable"]:
         raise RequestError(f"{real} is not deletable: {folder['detail']}", HTTP_CONFLICT, {"folder": folder})
     try:
         result = clean_workbench.delete_folder(real, roots, registry.run_is_live, deps.rmtree,
-                                               exclude_roots=layout["excluded"])
+                                               exclude_roots=excluded)
     except ValueError as exc:
         raise RequestError(str(exc), HTTP_CONFLICT if RUNNING_PHRASE in str(exc) else HTTP_BAD_REQUEST)
     except OSError as exc:
@@ -1114,13 +1319,30 @@ def api_manual_edit():
     store = deps.job_store()
     manual_deps = deps.manual_edit_deps()
     transfers = _manual_edit_transfers()
+    fence = _bench_fence()
     summaries = []
     for job in _unfinished_jobs():
         job = _recovered_for_listing(job, store, manual_deps)
         summaries.append(clean_manual_edit.summarise(job, store.tail_log(job["job_id"], LOG_TAIL),
                                                      refusal=_cancel_refusal_of(job, manual_deps),
-                                                     plan=transfers.prune_plan(job)))
+                                                     plan=transfers.prune_plan(job), fence=fence))
     return jsonify({"jobs": summaries})
+
+
+def _bench_fence():
+    """clean_manual_edit.bench_fence over the places settings read now (a project on the old places passes as before)."""
+    places = _new_places(need_builds=False)
+    return clean_manual_edit.bench_fence(places["layout"], places["settings"], places["error"])
+
+
+def _refuse_off_bench(job_id: str, transfers) -> None:
+    """Raise the 409 fence sentence when Cancel and prune would remove a folder not provably on the project's own bench."""
+    job = next((j for j in _unfinished_jobs() if j.get("job_id") == job_id), None)
+    if job is None:
+        return
+    summary = clean_manual_edit.summarise(job, plan=transfers.prune_plan(job), fence=_bench_fence())
+    if summary["refusal"]:
+        raise RequestError(summary["refusal"], HTTP_CONFLICT)
 
 
 @voyager_tools_bp.route("/api/manual-edit/cancel", methods=["POST"])
@@ -1145,6 +1367,7 @@ def api_manual_edit_cancel():
     if manual_deps is None:
         raise RequestError(LINE_CANCEL_ELSEWHERE, HTTP_CONFLICT)
     transfers = _manual_edit_transfers()
+    _refuse_off_bench(job_id, transfers)
     try:
         answer = transfers.cancel_job(manual_deps, deps.job_store(), job_id, initials,
                                       clean_manual_edit.CANCEL_REASON, prune=True)
@@ -1213,7 +1436,8 @@ def _refuse_rewind(registry, row: dict, target: str, active_ids: list[str]) -> N
     Parameters:
         active_ids: the row ids of every unfinished manual edit project (_job_row_ids).
     """
-    why = rewind.refusal(row, target, registry.run_is_live, active_ids, registry_mod=registry)
+    why = rewind.refusal(row, target, registry.run_is_live, active_ids, registry_mod=registry,
+                         is_new_store=_new_places(need_builds=False)["is_new_store"])
     if why:
         extra = {"pullback_command": rewind.pullback_command(row["readable_id"])} if "not on this machine" in why else {}
         raise RequestError(why, HTTP_CONFLICT, extra)
@@ -1242,9 +1466,13 @@ def _voyager1_plan(registry, row: dict, target: str) -> dict:
 
 
 def _shelf_kwargs() -> dict:
-    """The shelf_host and shelf_root keywords of the Voyager 2 rewind, from nas.yaml."""
+    """The shelf_host and shelf_root keywords of the Voyager 2 rewind, from nas.yaml, and the store check.
+
+    is_new_store is None when the places settings did not read, which keeps the old
+    refusals exactly: an output outside the Shelf root is refused by them already.
+    """
     host, root = _shelf_host_root()
-    return {"shelf_host": host, "shelf_root": root}
+    return {"shelf_host": host, "shelf_root": root, "is_new_store": _new_places(need_builds=False)["is_new_store"]}
 
 
 def _voyager2_call(fn: Callable, *args, **kwargs):

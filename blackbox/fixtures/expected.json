@@ -8,7 +8,7 @@
   "unauthorised_body": {"error": "locked", "need_unlock": true},
   "lock_message": "Under development. Please come back later. Email Lauren for questions.",
   "lock_status": 423,
-  "stand_in_seams": ["append_processing_log", "archive_shelf_output", "driver_client", "job_store", "local_snapshot", "manual_edit_deps", "nas_config", "params_store", "prompts_doc", "record_setting", "registry", "remote_snapshot", "rmtree", "run_chunk", "scale_backfill", "site_name", "workbench_roots"],
+  "stand_in_seams": ["append_processing_log", "archive_shelf_output", "batch_records", "driver_client", "job_store", "local_snapshot", "manual_edit_deps", "nas_config", "params_store", "place_share", "places", "prompts_doc", "record_setting", "registry", "remote_snapshot", "rmtree", "run_chunk", "scale_backfill", "site_name", "workbench_roots", "working_copies"],
   "local_seams": ["active_jobs", "is_admin", "is_locked", "now_iso", "recover_restarts", "recover_uploads", "stage_layout"],
   "refusing_seams": ["registry", "scale_backfill", "job_store", "local_snapshot", "remote_snapshot", "archive_shelf_output", "rewind.move"],
   "kit_refusal_status": 503,

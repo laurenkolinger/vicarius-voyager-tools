@@ -899,18 +899,21 @@
     /* ==================================================================== */
     var wbBody = q(root, "wb-body");
     var wbV2Body = q(root, "wb-v2-body");
+    var wbNewBody = q(root, "wb-new-body");
     var wbResult = q(root, "wb-result");
     var DELETE_TIP = "Delete this local copy after the confirmation. VICARIUS checks it again, removes the folder from inside its root only, and writes one processing_log row.";
+    var NEW_PLACES_DELETE_TIP = "Delete this local copy after the confirmation. VICARIUS compares it again with its working copy on the server, removes the folder from inside the Voyager 1 stage only, and writes one processing_log row.";
     var REMOVE_WORKING_COPY_TIP = "Remove this working copy after the confirmation. VICARIUS asks the driver to remove it, the same check POST /api/phase2/clean_turn runs on its own page, and writes one processing_log row; the results folder is never touched.";
 
     function loadWorkbench() {
       var btn = q(root, "wb-scan");
       busy(btn, true);
-      wbBody.innerHTML = emptyRow("Scanning the old stage folders and asking the Shelf for the listing of each folder...");
+      wbBody.innerHTML = emptyRow("Scanning the old stage folders and the new places, and asking the server for the listing of each folder...");
       wbV2Body.innerHTML = "";
+      wbNewBody.innerHTML = "";
       return api("/api/workbench").then(function (res) {
         busy(btn, false);
-        if (!res.ok) { fail(wbResult, res); wbBody.innerHTML = ""; wbV2Body.innerHTML = ""; return; }
+        if (!res.ok) { fail(wbResult, res); wbBody.innerHTML = ""; wbV2Body.innerHTML = ""; wbNewBody.innerHTML = ""; return; }
         renderWorkbench(res.data);
       });
     }
@@ -926,15 +929,19 @@
           f.mismatches.slice(0, 20).map(function (m) { return "<li>" + esc(m) + "</li>"; }).join("") + "</ul></details>";
       }
       var isWorkingCopy = f.kind === "working copy";
+      var onNewPlaces = f.layout_version === 2;
+      var copyLine = onNewPlaces
+        ? ' <span class="count">Working copy: ' + (f.working_copy ? esc(f.working_copy) : "none recorded") + "</span>"
+        : ' <span class="count">Shelf: ' + (f.shelf_path ? esc(f.shelf_path) : "none recorded") + "</span>";
       var meta = (f.kind ? '<span class="count">' + esc(f.kind) + "</span> " : "") +
         (f.files ? '<span class="count">' + f.files + " files, " + gb(f.bytes) + "</span> " : "") +
         (!f.files && f.bytes ? '<span class="count">' + gb(f.bytes) + "</span> " : "") +
         (f.readable_ids.length ? f.readable_ids.map(idChip).join(" ") : '<span class="count">no registry row</span>') +
-        ' <span class="count">Shelf: ' + (f.shelf_path ? esc(f.shelf_path) : "none recorded") + "</span>";
+        copyLine;
       return '<li class="row">' +
         '<span class="row-name">' + esc(base && f.path.indexOf(base + "/") === 0 ? f.path.slice(base.length + 1) : f.path) + "</span>" +
         (f.deletable
-          ? '<span class="row-act"><button type="button" class="btn btn-mini btn-danger" data-vt-delete="' + esc(f.path) + '" data-shelf="' + esc(f.shelf_path || "") + '" data-kind="' + esc(f.kind || "") + '" data-bytes="' + esc(f.bytes || 0) + '" title="' + esc(isWorkingCopy ? REMOVE_WORKING_COPY_TIP : DELETE_TIP) + '">' + (isWorkingCopy ? "Remove working copy" : "Delete") + '</button></span>'
+          ? '<span class="row-act"><button type="button" class="btn btn-mini btn-danger" data-vt-delete="' + esc(f.path) + '" data-shelf="' + esc(f.shelf_path || "") + '" data-kind="' + esc(f.kind || "") + '" data-working="' + esc(onNewPlaces ? f.working_copy || "" : "") + '" data-bytes="' + esc(f.bytes || 0) + '" title="' + esc(isWorkingCopy ? REMOVE_WORKING_COPY_TIP : onNewPlaces ? NEW_PLACES_DELETE_TIP : DELETE_TIP) + '">' + (isWorkingCopy ? "Remove working copy" : "Delete") + '</button></span>'
           : "<span class=\"row-act\"></span>") +
         '<span class="row-state"><span class="chip ' + roleClass(f.status) + '" aria-hidden="true"></span> ' + esc(f.status) + (f.detail ? ": " + esc(f.detail) : "") + expander + "</span>" +
         '<span class="row-meta">' + meta + "</span>" +
@@ -955,6 +962,11 @@
       q(root, "wb-v2-root").textContent = stage ? "Voyager 2 stage: " + stage.root : "No Voyager 2 stage is configured.";
       q(root, "wb-v2-problems").innerHTML = stage ? problemsHtml(stage.problems) : "";
       wbV2Body.innerHTML = stage ? (stage.folders.map(function (f) { return folderRow(f, stage.root); }).join("") || emptyRow("No copy on the Voyager 2 stage.")) : "";
+      var fresh = data.new_places || { stage: null, folders: [], problems: [] };
+      q(root, "wb-new-root").textContent = fresh.stage ? "Voyager 1 stage on the new places: " + fresh.stage : "";
+      q(root, "wb-new-problems").innerHTML = problemsHtml(fresh.problems);
+      wbNewBody.innerHTML = fresh.folders.map(function (f) { return folderRow(f, fresh.stage); }).join("") ||
+        ((fresh.problems || []).length ? "" : emptyRow("No Voyager 1 folder of a batch on the new places is on this machine."));
     }
 
     q(root, "wb-scan").addEventListener("click", loadWorkbench);
@@ -967,10 +979,12 @@
       var shelf = btn.getAttribute("data-shelf") || "";
       var size = gb(Number(btn.getAttribute("data-bytes")) || 0);
       var working = btn.getAttribute("data-kind") === "working copy";
+      var compared = btn.getAttribute("data-working") || "";
       confirmDialog({
         title: working ? "Remove this working copy" : "Delete this local copy",
         lines: [(working ? "Remove " : "Delete ") + path + " (" + size + ").",
                 working ? "Voyager 2 deposited and verified this transect's products on the Shelf" + (shelf ? " at " + shelf : "") + "; VICARIUS asks the driver to remove it and writes one processing_log row."
+                        : compared ? "The working copy at " + compared + " matched it file for file by name and size; VICARIUS checks again before deleting and writes one processing_log row."
                         : "The Shelf copy at " + shelf + " matched it file for file by name and size; VICARIUS checks again before deleting and writes one processing_log row."],
         okLabel: working ? "Remove it" : "Delete the local copy"
       }).then(function (ok) {
@@ -979,13 +993,15 @@
         api("/api/workbench/delete", { method: "POST", body: { path: path, initials: who, confirm: true } }).then(function (res) {
           busy(btn, false);
           if (!res.ok) { fail(wbResult, res); return; }
-          setResult(wbResult, (working ? "Removed " : "Deleted ") + esc(res.data.deleted) + " (" + gb(res.data.bytes) + ")." + (res.data.problems.length ? " " + esc(res.data.problems.join(" ")) : ""), res.data.problems.length ? "warn" : "");
+          var matched = res.data.working_copy ? ", after it matched the working copy at " + esc(res.data.working_copy) : "";
+          setResult(wbResult, (working ? "Removed " : "Deleted ") + esc(res.data.deleted) + " (" + gb(res.data.bytes) + ")" + matched + "." + (res.data.problems.length ? " " + esc(res.data.problems.join(" ")) : ""), res.data.problems.length ? "warn" : "");
           loadWorkbench();
         });
       });
     }
     wbBody.addEventListener("click", onDeleteClick);
     wbV2Body.addEventListener("click", onDeleteClick);
+    wbNewBody.addEventListener("click", onDeleteClick);
 
     /* ==================================================================== */
     /* 3. clean manual edit run                                              */
@@ -1594,7 +1610,7 @@
     /* boot                                                                  */
     /* ==================================================================== */
     var loaders = {
-      order: loadOrder, workbench: function () { /* on demand: the scan asks the NAS */ q(root, "wb-roots").textContent = "Press Scan old stage folders to list them and compare each to the Shelf."; },
+      order: loadOrder, workbench: function () { /* on demand: the scan asks the NAS */ q(root, "wb-roots").textContent = "Press Scan old stage folders to list them and compare each to its Shelf copy or working copy."; },
       manual: loadManual, rewind: rewindUi.load, spot: spotUi.load, prompts: loadPrompts, params: loadParams, seasons: loadSeasons
     };
 
