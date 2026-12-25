@@ -25,7 +25,8 @@
   var LINE_RESERVE = "Type the reserve as a whole number of GB.";
   var LINE_SHARE = "Type the shared folder's name first.";
   var ROLE_WORDS = { working: "working copies", finished: "finished seasons", products: "products" };
-  var CHIP_ROLE = { green: "role-done", amber: "role-warn", red: "role-error" };
+  // The state roles of static/vicarius_roles.css: green verified, amber attention, red failed.
+  var CHIP_ROLE = { green: "role-verified", amber: "role-attention", red: "role-failed" };
   // Each browser limit is the panel server's driver limit plus a margin (voyagertools/driver_client.py).
   var ADD_TIMEOUT_MS = 120000 + 60000 + 30000;
 
@@ -68,7 +69,7 @@
     var r = report || {};
     var p = place || {};
     var rd = reading || {};
-    var chip = CHIP_ROLE[r.chip] || "role-error";
+    var chip = CHIP_ROLE[r.chip] || "role-failed";
     var roles = (r.roles || p.roles || []).map(function (x) { return ROLE_WORDS[x] || String(x); }).join(", ");
     var fits = typeof r.transects_fit === "number" ? "fits " + r.transects_fit + " transect" + (r.transects_fit === 1 ? "" : "s") : "room unknown";
     var meta = [roles || "no role", "free " + gigabytes(r.free_bytes != null ? r.free_bytes : rd.free_bytes),

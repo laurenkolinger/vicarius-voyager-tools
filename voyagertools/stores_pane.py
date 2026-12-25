@@ -490,7 +490,7 @@ def api_add_place():
     document.setdefault(PLACES_SECTION, []).append(
         {"name": name, "kind": SERVER_KIND, "share": share, "root": root, "reserve_gb": reserve,
          "status": STATUS_ACTIVE})
-    listed = document["stores"][role].setdefault("places", [])
+    listed = document.setdefault("stores", {}).setdefault(role, {}).setdefault("places", [])
     listed.append(name)
     _save(layout, settings, document, initials)
     answer = {"ok": True, "place": name, "share": share, "root": root, "role": role, "position": len(listed),
@@ -553,7 +553,13 @@ def api_switch():
     version = _layout_version(body.get("layout_version"))
     layout = deps.layout()
     settings = _load(layout)
-    refuse_recent_unversioned(deps.open_records(), deps.now_iso())
+    try:
+        records = deps.open_records()
+    except StoresError:
+        if version == LAYOUT_NEW:
+            raise
+        records = []   # back to today's places never waits on an unreadable driver: it is the safe direction
+    refuse_recent_unversioned(records, deps.now_iso())
     if version == LAYOUT_NEW:
         _require_working_ready(host, layout, settings)
     words = "the new places" if version == LAYOUT_NEW else "today's places"

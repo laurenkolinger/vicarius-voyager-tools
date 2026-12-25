@@ -468,6 +468,19 @@ class Switch(StoresCase):
                               "layout_version": 1}]
         self.assertEqual(self.switch().status_code, 200)
 
+    def test_switch_back_to_1_never_waits_on_the_driver(self):
+        data = copy.deepcopy(FIXTURE)
+        data["layout_version_for_new_batches"] = 2
+        self.write_fixture(data)
+
+        def unreadable():
+            raise stores_pane.StoresError("The driver on port 5093 did not answer: refused.", 502)
+        stores_pane.deps.open_records = unreadable
+        self.assertEqual(self.switch().status_code, 502)
+        r = self.switch(layout_version=1)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(self.fixture()["layout_version_for_new_batches"], 1)
+
     def test_layout1_switch_stays_1_until_pressed(self):
         before = self.file_bytes()
         r = self.http.get(BASE)
@@ -655,6 +668,12 @@ class Script(unittest.TestCase):
                             ' h.initialsSeed("?initials=toolong", "cd"), h.initialsSeed("", "ef"),'
                             ' h.initialsSeed("?initials=%3Cb%3E", ""), h.initialsSeed("", "")];')
         self.assertEqual(out, ["AB", "XYZ", "CD", "EF", "", ""])
+
+    def test_chip_classes_exist_in_the_shared_stylesheet(self):
+        css = (CLONE / "static" / "vicarius_roles.css").read_text(encoding="utf-8")
+        for role in self.run_node('return ["green", "amber", "red", "x"].map(function (c) {'
+                                  ' return /chip ([a-z-]+)/.exec(h.cardHtml({chip: c}))[1]; });'):
+            self.assertIn(".chip." + role, css)
 
     def test_hostile_text_is_escaped(self):
         out = self.run_node('return h.cardHtml({place: "<img src=x>", share: "<b>", chip: "red", roles: ["working"],'
