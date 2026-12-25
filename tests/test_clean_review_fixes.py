@@ -611,7 +611,8 @@ class CleanPaneStyles(unittest.TestCase):
     """D5: the Clean pane's sentences and counts are in the body face, and a folder name wraps whole."""
 
     def setUp(self):
-        self.css = (CLONE / "static" / "voyager_tools.css").read_text(encoding="utf-8")
+        text = (CLONE / "static" / "voyager_tools.css").read_text(encoding="utf-8")
+        self.css = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
 
     def rule(self, selector: str) -> str:
         """The declarations of the one rule whose selector list holds `selector`."""
