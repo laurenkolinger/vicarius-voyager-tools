@@ -149,7 +149,7 @@
   // Shelf copy setting (true archive, false overwrite, null when unread), which
   // a transect pinned by its first upload attempt does not follow.
   function uploadPlanLines(items, archive) {
-    var lines = ["Upload " + plural(items.length, "transect") + " to the Shelf, one after another:"];
+    var lines = ["Upload " + plural(items.length, "transect") + " to the server, one after another:"];
     items.forEach(function (item) {
       var head = transectWords(item) + " (" + item.psx + "): ";
       var folder = item.processing_folder;
@@ -442,7 +442,7 @@
         if (ctx.isRelocked()) return null;
         var values = res.ok && res.data && res.data.values ? res.data.values : {};
         var archive = typeof values.archive_shelf_copy === "boolean" ? values.archive_shelf_copy : null;
-        return ctx.confirmDialog({ title: "Upload to the Shelf", lines: uploadPlanLines(chosen, archive),
+        return ctx.confirmDialog({ title: "Upload to the server", lines: uploadPlanLines(chosen, archive),
                                    okLabel: "Upload", primary: true });
       }).then(function (ok) {
         if (!ok) return done(null);

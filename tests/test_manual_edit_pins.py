@@ -109,12 +109,12 @@ class UploadsHelpers(unittest.TestCase):
                        "return [h.uploadPlanLines(i, true), h.uploadPlanLines(i.slice(0, 1), false),"
                        " h.uploadPlanLines(i.slice(0, 1), null)];")
         archive, overwrite, unknown = out
-        self.assertEqual(archive[0], "Upload 2 transects to the Shelf, one after another:")
+        self.assertEqual(archive[0], "Upload 2 transects to the server, one after another:")
         self.assertEqual(archive[1], "MRS T2 (MRS_T2_2023_2024.psx): the Shelf folder MRS_T2_3D is renamed to "
                                      "MRS_T2_3D_voy1_archive (or a name with the edit round when an earlier archive "
                                      "holds that one) and kept, then the edit goes up as MRS_T2_3D.")
         self.assertIn("Lang Bank Red Hind FSA (LBH) T3 (LBH_T3_2024_2025.psx)", archive[2])
-        self.assertEqual(overwrite[0], "Upload 1 transect to the Shelf, one after another:")
+        self.assertEqual(overwrite[0], "Upload 1 transect to the server, one after another:")
         self.assertEqual(overwrite[1], "MRS T2 (MRS_T2_2023_2024.psx): the edit replaces the Shelf folder MRS_T2_3D, "
                                        "and files the edit removed are deleted there.")
         self.assertEqual(unknown[1], "MRS T2 (MRS_T2_2023_2024.psx): the Shelf copy is archived or overwritten as "

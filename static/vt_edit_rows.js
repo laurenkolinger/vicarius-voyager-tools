@@ -75,7 +75,7 @@
       "Delete " + id + "?",
       "The row leaves the registry; VICARIUS keeps its history in events.csv and a copy in deleted_rows.csv.",
       "Its snapshot folder moves under snapshots/_deleted; every video, processing folder and output on the " +
-        "NAS and the workbench stays exactly where it is.",
+        "server and on this machine stays exactly where it is.",
     ];
   }
 

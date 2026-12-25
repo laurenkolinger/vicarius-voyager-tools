@@ -6,11 +6,13 @@
  * Flush opens a preview (GET /api/v1runs/flush-preview?turn=) and a form with
  * initials, a reason and two ticked choices; a last confirmation sends POST
  * /api/v1runs/flush. Move up, down and to the end send POST /api/v1runs/move
- * for pending turns. The Shelf form sends POST /api/v1runs/shelf. Every text
+ * for pending turns. The Shelf form, offered only for a batch on the old
+ * places, sends POST /api/v1runs/shelf; a batch on the new places shows its
+ * working store instead. Every text
  * from the server goes through esc() before it reaches innerHTML.
  *
  * The pure helpers (esc, hoursWords, gigabytes, previewItems, moveTarget,
- * initialsSeed, flushBody, rowHtml, batchHtml, shelfWords, flushedLine,
+ * initialsSeed, flushBody, rowHtml, batchHtml, shelfBoxShown, shelfWords, flushedLine,
  * timeoutLine) are exported to node through
  * module.exports for tests/test_v1runs_pins.py.
  */
@@ -26,6 +28,7 @@
   var LINE_INITIALS_PANEL = "Type your initials, two to four letters, in the box at the top of the panel.";
   var LINE_REASON = "Type the reason first.";
   var LINE_SHELF = "Type the Shelf folder first.";
+  var NEW_PLACES_LAYOUT = 2;   // the layout_version the driver records for a batch on the new places
   var LINE_NOT_PICKED = "Pick a turn to flush first.";
   // Each browser limit is the panel server's driver limit (voyagertools/driver_client.py) plus a margin, so the
   // server's own answer (a 502 sentence) arrives before the browser gives up.
@@ -54,7 +57,7 @@
     return typeof h === "number" && isFinite(h) ? (Math.round(h * 10) / 10) + " h" : "unknown";
   }
 
-  // gigabytes(bytes): "384.1 GB" in decimal gigabytes, as the Workbench figures elsewhere.
+  // gigabytes(bytes): "384.1 GB" in decimal gigabytes, as the local folder figures elsewhere.
   function gigabytes(bytes) {
     return typeof bytes === "number" && isFinite(bytes) && bytes >= 0 ? (Math.round(bytes / GB * 10) / 10) + " GB" : "an unknown size";
   }
@@ -108,8 +111,8 @@
                    return { id: r.id, now: r.video_location_now, after: r.video_location_after };
                  }) });
     items.push({ kind: "folder", text: p.folder
-      ? "The Workbench folder " + p.folder + " (" + gigabytes(p.folder_bytes) + ") is deleted."
-      : "There is no Workbench folder to delete." });
+      ? "The folder " + p.folder + " on this machine (" + gigabytes(p.folder_bytes) + ") is deleted."
+      : "There is no folder on this machine to delete." });
     var done = Array.isArray(p.completed_ids) ? p.completed_ids : [];
     items.push({ kind: "completed", warn: done.length > 0, text: done.length
       ? "Finished videos lost with this transect: " + done.join(", ") + "."
@@ -270,11 +273,29 @@
       '<td class="vt-v1-actions">' + actionsHtml(row) + "</td></tr>" + flushedHtml(row);
   }
 
+  // onNewPlaces(batch): true for a batch the driver recorded on the new places (layout 2), whose
+  // transects go to the working store the Stores pane names; such a batch has no Shelf.
+  function onNewPlaces(batch) { return !!batch && batch.layout_version === NEW_PLACES_LAYOUT; }
+
+  // shelfBoxShown(batch): whether the "Shelf folder of this older batch" box is offered: only for
+  // a batch on the old places.
+  function shelfBoxShown(batch) { return !!batch && !onNewPlaces(batch); }
+
+  // placeLine(batch): the batch line's place, the working store places of a batch on the new
+  // places, else the batch's Shelf folder.
+  function placeLine(batch) {
+    if (onNewPlaces(batch)) {
+      var names = (Array.isArray(batch.working_places) ? batch.working_places : []).filter(function (n) { return n; });
+      return '<span class="vt-v1-shelf-line">Working store ' +
+        (names.length ? names.map(function (n) { return chip(n); }).join(" ") : chip("not reported")) + "</span>";
+    }
+    return '<span class="vt-v1-shelf-line">Shelf folder ' + chip(batch.shelf_root || "not reported") + "</span>";
+  }
+
   function batchHtml(batch) {
     if (!batch) return "";
     var note = batch.move_note ? '<span class="vt-v1-shelf-line">' + esc(batch.move_note) + "</span>" : "";
-    return chip(batch.batch_id || "unknown batch") + " " + stateHtml(batch.role, batch.status) +
-      '<span class="vt-v1-shelf-line">Shelf folder ' + chip(batch.shelf_root || "not reported") + "</span>" + note;
+    return chip(batch.batch_id || "unknown batch") + " " + stateHtml(batch.role, batch.status) + placeLine(batch) + note;
   }
 
   function limitLine(batch) {
@@ -283,7 +304,7 @@
 
   var helpers = { queueWords: queueWords, flushDoneLines: flushDoneLines, refusedAnswer: refusedAnswer, causeOf: causeOf, shelfWords: shelfWords, flushedLine: flushedLine, timeoutLine: timeoutLine, esc: esc, hoursWords: hoursWords, gigabytes: gigabytes, previewItems: previewItems, previewHtml: previewHtml,
                   moveTarget: moveTarget, initialsSeed: initialsSeed, flushBody: flushBody, rowHtml: rowHtml,
-                  batchHtml: batchHtml, limitLine: limitLine, INITIALS_RE: INITIALS_RE };
+                  batchHtml: batchHtml, shelfBoxShown: shelfBoxShown, limitLine: limitLine, INITIALS_RE: INITIALS_RE };
   if (typeof module === "object" && module && module.exports) module.exports = helpers;
   if (typeof window === "undefined") return;
 
@@ -347,7 +368,7 @@
       el.body.innerHTML = st.turns.map(rowHtml).join("");
       if (st.flushing) setFlushing(true);
       el.tableBox.hidden = !st.turns.length;
-      el.shelfBox.hidden = !model.batch;
+      el.shelfBox.hidden = !shelfBoxShown(model.batch);
       el.empty.textContent = model.line || (model.truncated ? "Only the first turns are shown." : "");
       el.empty.hidden = !el.empty.textContent;
       if (model.batch && model.batch.shelf_root && !el.shelf.value) el.shelf.value = model.batch.shelf_root;
@@ -419,7 +440,7 @@
       var reason = el.reason.value.trim();
       if (!INITIALS_RE.test(who)) { ctx.setResult(el.result, esc(LINE_INITIALS), "error"); el.initials.focus(); return; }
       if (!reason) { ctx.setResult(el.result, esc(LINE_REASON), "error"); el.reason.focus(); return; }
-      var lines = ["The driver ends the build of turn " + turn.id + ", gives its videos back to the Archive and deletes its Workbench folder. This cannot be undone.",
+      var lines = ["The driver ends the build of turn " + turn.id + ", gives its videos back to the Archive and deletes its folder on this machine. This cannot be undone.",
                    el.requeue.checked ? "The transect goes back at the end of the queue." : "The transect is not queued again.",
                    el.resume.checked ? "The batch carries on with the next transect." : "The batch stays paused."];
       if (st.confirming) return;
@@ -437,7 +458,7 @@
       var flushCarryOn = el.resume.checked;
       var body = flushBody({ turn: turn.id, initials: who, reason: reason, requeue: el.requeue.checked, resume: flushCarryOn });
       setFlushing(true);
-      ctx.setResult(el.result, esc("Flushing turn " + turn.id + ": ending the build, putting the videos back on their Archive record and deleting the Workbench copy."), "info");
+      ctx.setResult(el.result, esc("Flushing turn " + turn.id + ": ending the build, putting the videos back on their Archive record and deleting its copy on this machine."), "info");
       if (el.result.scrollIntoView) el.result.scrollIntoView({ block: "nearest" });
       ctx.api("/api/v1runs/flush", { method: "POST", body: body, timeoutMs: FLUSH_TIMEOUT_MS }).then(function (res) {
         setFlushing(false);

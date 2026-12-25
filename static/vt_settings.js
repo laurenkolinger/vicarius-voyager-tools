@@ -64,9 +64,19 @@
   var LINE_ARCHIVE = "Archive the Shelf copy: before each upload the Shelf folder is renamed to <folder>_voy1_archive, or a name with the edit round when an earlier archive holds that one, and kept.";
   var TIP_RELOAD = "Read the stored values again to see whether the save happened.";
   var LINE_BAD_DAY = "Type the first day as YYYY-MM-DD, for example 2026-09-27.";
-  var LINE_SHELF_FIELD_TIP = "Pick whether an upload keeps the pre-edit Shelf folder or replaces it; a retry keeps the mode its first attempt used. VICARIUS asks for a reason and a confirmation for either change.";
+  var LINE_SHELF_FIELD_TIP = "Pick whether the upload of an edited build on the Shelf keeps the pre-edit Shelf folder or replaces it; a retry keeps the mode its first attempt used. VICARIUS asks for a reason and a confirmation for either change.";
 
   /* ---- pure helpers (exported to node) ------------------------------------ */
+
+  // shelfGlyphTip(root): the Shelf copy heading tooltip, naming the Shelf folder the
+  // desktop reports (payload.shelf_root) when it is a string, and the rule that an edit
+  // of a build in the working store goes back over its working copy whatever the setting.
+  function shelfGlyphTip(root) {
+    var folder = typeof root === "string" ? root.trim() : "";
+    return "VICARIUS applies this setting only to an edited build that sits on the Shelf, " +
+      (folder ? folder + " on the server, " : "") + "a build made before the new places. " +
+      "An edited build from the working store always goes back over its working copy, whatever this says.";
+  }
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -291,7 +301,8 @@
   var helpers = {
     fieldsHtml: fieldsHtml, parseValue: parseValue, changedKeys: changedKeys, reasonReady: reasonReady,
     cleanInitials: cleanInitials, historyCsv: historyCsv, valueWords: valueWords, valueClass: valueClass,
-    shortProcess: shortProcess, metaLine: metaLine, driftLines: driftLines, formatValue: formatValue
+    shortProcess: shortProcess, metaLine: metaLine, driftLines: driftLines, formatValue: formatValue,
+    shelfGlyphTip: shelfGlyphTip
   };
   if (typeof module === "object" && module && module.exports) module.exports = helpers;
   if (typeof window === "undefined") return;
@@ -512,8 +523,7 @@
     },
     extra: function (ctx, payload) {
       var glyph = ctx.q("shelf-glyph");
-      var field = (payload.fields || [])[0];
-      if (glyph && field && field.tip) glyph.setAttribute("title", field.tip);
+      if (glyph) glyph.setAttribute("title", shelfGlyphTip(payload.shelf_root));
     },
     danger: function (after) { return after.archive_shelf_copy === false; },
     consequences: function (changed, before, after, payload) {

@@ -92,7 +92,7 @@ class PureHelpers(unittest.TestCase):
         self.assertIn("MRS_T1_2024ann", lines[0])
         self.assertIn("deleted_rows.csv", lines[1])
         self.assertIn("snapshots/_deleted", lines[2])
-        self.assertIn("NAS", lines[2])
+        self.assertIn("on the server and on this machine", lines[2])
 
     def test_delete_row_body_shape(self):
         body = run_node('return h.deleteRowBody("MRS_T1_2023ann", "LO");')

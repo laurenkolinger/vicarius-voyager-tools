@@ -140,7 +140,7 @@
   // A passed check is green, never the admin review violet (static/voyager_tools.css .chip.check-passed).
   var LEVEL_ROLES = { ok: "check-passed", warn: "role-attention", stop: "role-failed" };
   var STATE_WORDS = { todo: "not started", editing: "on the edit bench", review: "admin review",
-                      upload: "marked for upload", uploading: "uploading to the Shelf",
+                      upload: "marked for upload", uploading: "uploading to the server",
                       restarting: "starting over", done: "uploaded", scratched: "back in the ordering queue" };
   // The chip of each transect state: the atlas matrix colour of the registry status that state
   // writes (manualedit.jobstore.REGISTRY_STATUS_OF_STATE), from the shared stage chips of
@@ -214,8 +214,8 @@
       "with them.",
     report: "Write what the review found. VICARIUS keeps the report in the transect's notes, where every " +
       "atlas viewer can read it.",
-    choice: "Choose what happens next: Mark for upload queues the transect for the Shelf, Send back returns it to " +
-      "the editor, Start over pulls a fresh copy from the Shelf, and Back to the ordering queue sends it for a " +
+    choice: "Choose what happens next: Mark for upload queues the transect for the server, Send back returns it to " +
+      "the editor, Start over pulls a fresh copy from the server, and Back to the ordering queue sends it for a " +
       "fresh Voyager 1 run when the build itself cannot be saved. VICARIUS raises the edit round for send back " +
       "and start over only.",
     instructions: "Write what must change next, for a send back, a start over or Back to the ordering queue. " +
@@ -223,7 +223,7 @@
       "record for the next Voyager 1 run.",
     scratchConfirm: "Move the bench copy aside, reset the transect's atlas record and put it last in the " +
       "Voyager 1 processing order now.",
-    startUpload: "Tick this to start uploading the transect to the Shelf as soon as it is marked for upload. " +
+    startUpload: "Tick this to start uploading the transect to the server as soon as it is marked for upload. " +
       "VICARIUS refuses while Metashape still holds the project.",
     record: "Record the chosen decision with the report. VICARIUS reads the review record again first and records " +
       "nothing when the transect changed meanwhile.",
@@ -231,7 +231,7 @@
       "of the first Start over and raises no round.",
     back: "Move this transect back to admin review before its upload starts. VICARIUS then asks for a new decision " +
       "and keeps the earlier report in the notes.",
-    restartConfirm: "Move the edited copy aside and pull a fresh copy from the Shelf now.",
+    restartConfirm: "Move the edited copy aside and pull a fresh copy from the server now.",
     resumeConfirm: "Resume the stopped start over now, from the stage it reached.",
     reload: "Read the review record again, keeping the typed report and instructions.",
     unlock: "VICARIUS reads the review record again, keeping the typed text.",
@@ -390,7 +390,7 @@
     var benchPath = String((isObject(d.on_bench) && d.on_bench.path) || folder);
     var source = String(shelf || "").trim();
     return "VICARIUS moves " + benchPath + " aside as " + folder + RESTART_ASIDE_MARK +
-      " followed by the date and time of the move, and pulls a fresh copy from " + (source || "the Shelf") + ".";
+      " followed by the date and time of the move, and pulls a fresh copy from " + (source || "the server") + ".";
   }
 
   // The sentence of the Back to the ordering queue confirmation: the bench

@@ -122,10 +122,12 @@ class DeletedRowWords(unittest.TestCase):
     """The delete row tooltip in panel.html and static/vt_edit_rows.js."""
 
     def test_both_say_the_server_and_this_machine(self):
-        for path in (TEMPLATES / "panel.html", STATIC / "vt_edit_rows.js"):
-            body = text(path)
-            self.assertIn("on the server and on this machine", body, path.name)
-            self.assertNotIn("NAS and the workbench", body, path.name)
+        page = text(TEMPLATES / "panel.html")
+        self.assertIn("output on the server and on this machine exactly where it is.", page)
+        script = text(STATIC / "vt_edit_rows.js")
+        self.assertIn('output on the " +\n        "server and on this machine stays exactly where it is."', script)
+        for body in (page, script):
+            self.assertNotIn("NAS and the workbench", body)
 
 
 class ShelfCopyPane(unittest.TestCase):
@@ -189,7 +191,7 @@ class BatchPane(unittest.TestCase):
                      "return [h.previewItems({folder: '/mnt/tear/3d/processing/voyager1/b/HBE_T1', "
                      "folder_bytes: 2e9, rows: []}), h.previewItems({rows: []})];")
         folders = [next(i["text"] for i in group if i["kind"] == "folder") for group in items]
-        self.assertEqual(folders, ["The folder /mnt/tear/3d/processing/voyager1/b/HBE_T1 on this machine (2.0 GB) "
+        self.assertEqual(folders, ["The folder /mnt/tear/3d/processing/voyager1/b/HBE_T1 on this machine (2 GB) "
                                    "is deleted.", "There is no folder on this machine to delete."])
 
     @unittest.skipUnless(NODE, "node is not installed on this box")

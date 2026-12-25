@@ -143,7 +143,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(out[0], "VICARIUS moves /bench/MRS_T2_3D aside as MRS_T2_3D_restart_ followed by the date "
                                  "and time of the move, and pulls a fresh copy from "
                                  "/volume6/Archive8_12TB/driver_deposits/TCRMP_run/MRS_T2_3D.")
-        self.assertTrue(out[1].endswith("and pulls a fresh copy from the Shelf."), out[1])
+        self.assertTrue(out[1].endswith("and pulls a fresh copy from the server."), out[1])
         self.assertEqual(out[2], "VICARIUS resumes the start over of MRS_T2_3D from the move aside.")
         self.assertEqual(out[3], "VICARIUS resumes the start over of MRS_T2_3D from the stage it reached.")
 
