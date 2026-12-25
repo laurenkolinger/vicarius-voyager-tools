@@ -117,11 +117,11 @@ class Gates(unittest.TestCase):
         os.makedirs(old)
         Path(old, "MRS_T1_2024_2024.psx").write_text("x", encoding="utf-8")
         record = {"batch_id": "batch_20261101-010101", "lane": "voyager1", "status": "done",
-                  "turns": [{"id": 1, "status": "done", "shelf": {"MRS_T1_3D": "/volume94/x/MRS_T1_3D"},
+                  "turns": [{"id": 1, "status": "done", "shelf": {"MRS_T1_3D": "/volume90/OLD_SHELF_TEST/x/MRS_T1_3D"},
                              "deposit_set": [{"processing_location": old, "readable_ids": ["MRS_T1_2024ann"]}]}]}
         self.deps.load_batch = lambda _bid: record
         folder = wg.resolve_folder(old, self.deps)
-        self.assertEqual(folder.shelf_path, "/volume94/x/MRS_T1_3D")
+        self.assertEqual(folder.shelf_path, "/volume90/OLD_SHELF_TEST/x/MRS_T1_3D")
         self.assertEqual(folder.copy_words, "the Shelf")
 
 

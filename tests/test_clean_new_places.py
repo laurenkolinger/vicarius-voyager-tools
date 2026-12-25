@@ -34,6 +34,8 @@ from voyagertools import clean_workbench as cw  # noqa: E402
 import places_fixture as pf  # noqa: E402
 
 HOST = "storage-host"
+# A made-up Shelf folder outside every store tree of the fixture, standing for the old places.
+OLD_SHELF = "/volume90/OLD_SHELF_TEST/driver_deposits"
 
 
 def snap(**entries):
@@ -290,7 +292,7 @@ class OldPlaces(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="vt-np-old-")
         self.folder = os.path.join(self.root, "batch_20261101-010101", "turn001", "MRS_T1_3D")
         os.makedirs(self.folder)
-        self.shelf = "/volume94/ArchiveP_TEST/driver_deposits/run1/MRS_T1_3D"
+        self.shelf = OLD_SHELF + "/run1/MRS_T1_3D"
         self.rows = [{"readable_id": "MRS_T1_2024ann", "processing_location": f"{HOST}:{self.shelf}"}]
         self.same = snap(a=1)
 
@@ -333,7 +335,7 @@ class OldPlaces(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="vt-np-fx-")
         build = pf.NewBuild(tmp, make_folder=False)
         try:
-            self.assertTrue(cw.store_path_test(build.layout, build.settings)("/volume95/TCRMP_3D_working/../x"))
+            self.assertTrue(cw.store_path_test(build.layout, build.settings)(build.place.root + "/../x"))
             self.assertIsNone(cw.store_path_test(build.layout, build.settings)(""))
         finally:
             build.restore_env()

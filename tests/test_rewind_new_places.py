@@ -34,6 +34,8 @@ from voyagertools import rewind_voyager2 as rv2  # noqa: E402
 import places_fixture as pf  # noqa: E402
 
 HOST = "storage-host"
+# A made-up Shelf folder outside every store tree of the fixture, standing for the old places.
+OLD_SHELF = "/volume90/OLD_SHELF_TEST/driver_deposits"
 REGISTRY = SimpleNamespace(MANUAL_EDIT_STATUS_COLUMN="manual_edit_status", ME_DONE="done", ME_BLANK="",
                            MANUAL_EDIT_IN_FLIGHT=("editing", "review", "upload"),
                            manual_edit_reset_allowed=lambda *_a: True)
@@ -62,7 +64,7 @@ class Voyager1(Base):
         self.assertEqual(plan["chunk"], {"psx": local_psx, "present": True})
 
     def test_server_form_psx_of_another_folder_removes_no_chunk(self):
-        row = self.row(psx_file=f"{HOST}:/volume95/TCRMP_3D_working/MRS_T1/MRS_T1_3D/MRS_T1_2023_2024.psx")
+        row = self.row(psx_file=f"{HOST}:{self.b.place.root}/MRS_T1/MRS_T1_3D/MRS_T1_2023_2024.psx")
         plan = rewind.plan(row, rewind.TARGET_BEFORE_STEP1, "20261225-100000", registry_mod=REGISTRY)
         self.assertIsNone(plan["chunk"])
         self.assertTrue(any("names a copy on the server" in w for w in plan["warnings"]))
@@ -93,13 +95,13 @@ class Voyager2(Base):
                                                "SCP", "T2", "SCP_T2_2023ann").path
         recorded = [("SCP_T2_2023ann", f"{HOST}:{product}")]
         with self.assertRaises(rv2.Voyager2Refused) as caught:
-            rv2._shelf_folder(recorded, "SCP_T2", HOST, "/volume94/ArchiveP_TEST/driver_deposits",
+            rv2._shelf_folder(recorded, "SCP_T2", HOST, OLD_SHELF,
                               is_new_store=self.test)
         self.assertIn("products store of the new places", str(caught.exception))
         self.assertIn(product, str(caught.exception))
 
     def test_shelf_output_reads_as_before(self):
-        shelf = "/volume94/ArchiveP_TEST/driver_deposits"
+        shelf = OLD_SHELF
         recorded = [("SCP_T2_2023ann", f"{HOST}:{shelf}/run1/SCP_T2_3doutput")]
         self.assertEqual(rv2._shelf_folder(recorded, "SCP_T2", HOST, shelf, is_new_store=self.test),
                          rv2._shelf_folder(recorded, "SCP_T2", HOST, shelf))

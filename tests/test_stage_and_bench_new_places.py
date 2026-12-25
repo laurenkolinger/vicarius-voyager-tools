@@ -31,6 +31,8 @@ from voyagertools import clean_workbench as cw  # noqa: E402
 import places_fixture as pf  # noqa: E402
 
 HOST = "storage-host"
+# A made-up Shelf folder outside every store tree of the fixture, standing for the old places.
+OLD_SHELF = "/volume90/OLD_SHELF_TEST/driver_deposits"
 JOB_FOLDER = "20261225-0900_SCP_T2_2023ann_to_2024_pbl_LO"
 
 
@@ -59,7 +61,7 @@ class Voyager2Stage(Fixture):
         self.stage = os.path.join(self.tmp, "old_stage")
         self.copy = os.path.join(self.stage, "batch_v2_20261101-010101", "turn001", "SCP_T2_3D")
         os.makedirs(self.copy)
-        shelf = "/volume94/ArchiveP_TEST/driver_deposits/run9"
+        shelf = OLD_SHELF + "/run9"
         self.old_rows = [{"readable_id": "SCP_T2_2023ann", "step2_status": "complete",
                           "processing_location": f"{HOST}:{shelf}/SCP_T2_3D",
                           "output_location": f"{HOST}:{shelf}/SCP_T2_3doutput",
