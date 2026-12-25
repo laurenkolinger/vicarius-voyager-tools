@@ -1069,7 +1069,6 @@ def plan_new_builds(layout, settings, batches, copies, local_snapshot_fn: Callab
             if settings is not None:
                 own_batch_folder_name(layout, batch)
         except BatchUnreadable as exc:
-            problems.append(str(exc))
             unreadable.append((batch, str(exc)))
             continue
         except NewPlacesRefused:
@@ -1080,13 +1079,17 @@ def plan_new_builds(layout, settings, batches, copies, local_snapshot_fn: Callab
             if found is not None:
                 folders.append(found)
     listed = {f["path"] for f in folders}
-    folders += [row for row in _left_alone(layout, settings, unreadable) if row["path"] not in listed]
+    for batch, why in unreadable:
+        rows = [row for row in _left_alone(layout, settings, batch, why) if row["path"] not in listed]
+        folders += rows
+        if not rows:    # each unreadable record is named once: on its folders' rows, or in one problem line
+            problems.append(why)
     folders.sort(key=lambda f: f["path"])
     return {"folders": folders, "problems": problems}
 
 
-def _left_alone(layout, settings, unreadable) -> list[dict]:
-    """A row per folder on disk, inside the Voyager 1 stage, of each batch record that cannot be read: never deletable."""
+def _left_alone(layout, settings, batch: Mapping, why: str) -> list[dict]:
+    """A row per folder on disk, inside the Voyager 1 stage, of a batch record that cannot be read: never deletable."""
     if settings is None:
         return []
     try:
@@ -1094,15 +1097,14 @@ def _left_alone(layout, settings, unreadable) -> list[dict]:
     except (layout.LayoutError, TypeError, ValueError):
         return []
     rows = []
-    for batch, why in unreadable:
-        for turn in batch.get("turns") if isinstance(batch.get("turns"), list) else ():
-            if not isinstance(turn, Mapping):
-                continue
-            folder = _recorded_folder(turn)
-            if folder and _inside(folder, stage) and os.path.lexists(folder):
-                row = _new_plan(batch, turn, folder)
-                row.update(status=STATUS_UNREADABLE, detail=why)
-                rows.append(row)
+    for turn in batch.get("turns") if isinstance(batch.get("turns"), list) else ():
+        if not isinstance(turn, Mapping):
+            continue
+        folder = _recorded_folder(turn)
+        if folder and _inside(folder, stage) and os.path.lexists(folder):
+            row = _new_plan(batch, turn, folder)
+            row.update(status=STATUS_UNREADABLE, detail=why)
+            rows.append(row)
     return rows
 
 

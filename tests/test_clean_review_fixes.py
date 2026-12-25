@@ -327,8 +327,7 @@ class UnreadableBatchRecord(Base):
                 self.assertEqual(by_path[bad_folder]["status"], cw.STATUS_UNREADABLE)
                 self.assertFalse(by_path[bad_folder]["deletable"])
                 self.assertIn(batch_id, by_path[bad_folder]["detail"])
-                self.assertEqual(len(found["problems"]), 1, found["problems"])
-                self.assertIn(batch_id, found["problems"][0])
+                self.assertEqual(found["problems"], [])    # named once, on its folder's row
                 with self.assertRaises(cw.NewPlacesRefused):
                     self.delete(bad_folder, batches=[bad, self.b.batch])
                 self.assertEqual(self.removed, [])
@@ -341,6 +340,14 @@ class UnreadableBatchRecord(Base):
         bad["turns"][0].update(transect_folder=pf.TRANSECT, X=self.b.turn["X"])
         self.assert_never_offered("batch_20261399-250000", batches=[bad, self.b.batch])
 
+    def test_unreadable_record_with_no_folder_on_disk_gives_one_problem_line(self):
+        bad, bad_folder = self.bad_record("batch_20261399-250000")
+        shutil.rmtree(bad_folder)
+        found = self.plan(batches=[bad, self.b.batch])
+        self.assertEqual([f["path"] for f in found["folders"]], [self.b.folder])
+        self.assertEqual(len(found["problems"]), 1, found["problems"])
+        self.assertIn("batch_20261399-250000", found["problems"][0])
+
     def test_an_unreadable_layout_value_leaves_its_folders_alone(self):
         bad, bad_folder = self.bad_record("batch_20261224-090000")
         bad["layout_version"] = "two"
@@ -348,7 +355,7 @@ class UnreadableBatchRecord(Base):
         by_path = {f["path"]: f for f in found["folders"]}
         self.assertTrue(by_path[self.b.folder]["deletable"])
         self.assertEqual(by_path[bad_folder]["status"], cw.STATUS_UNREADABLE)
-        self.assertEqual(len(found["problems"]), 1)
+        self.assertIn("layout_version 'two'", by_path[bad_folder]["detail"])
 
     def test_unreadable_batch_record_does_not_stop_the_gates_list(self):
         bad, _bad_folder = self.bad_record("batch_20261399-250000")
@@ -602,7 +609,9 @@ class ReadAtTheClick(tvn.NewPlacesCase):
         found = self.scan()["new_places"]
         good = [f for f in found["folders"] if f["path"] == self.build.folder]
         self.assertTrue(good and good[0]["deletable"], found)
-        self.assertEqual(len(found["problems"]), 1, found["problems"])
+        [left] = [f for f in found["folders"] if f["status"] == cw.STATUS_UNREADABLE]
+        self.assertFalse(left["deletable"])
+        self.assertIn("batch_20261399-250000", left["detail"])
         r = self.delete(self.build.folder)
         self.assertEqual(r.status_code, 200, r.get_json())
 

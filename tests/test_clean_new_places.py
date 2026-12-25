@@ -153,7 +153,7 @@ class WrongRecord(Base):
         [folder] = result["folders"]
         self.assertEqual((folder["path"], folder["status"], folder["deletable"]),
                          (self.b.folder, cw.STATUS_UNREADABLE, False))
-        self.assertIn("layout_version '2'", result["problems"][0])
+        self.assertIn("layout_version '2'", folder["detail"])
 
     def test_other_path_than_the_builds_refused_naming_both(self):
         other = os.path.join(os.path.dirname(self.b.folder), "MRS_T1_3D")
