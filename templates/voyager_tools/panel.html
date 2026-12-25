@@ -179,15 +179,22 @@
       <section class="vt-pane" id="vt-workbench" role="tabpanel" data-vt-pane="workbench" aria-labelledby="vt-workbench-h" hidden>
         <div class="pane-head">
           <h2 id="vt-workbench-h">Clean old stage folders</h2>
-          <button type="button" class="tip" aria-label="About the old stage folders" title="VICARIUS lists each Voyager 1 processing folder left in the old stage folder (defaults.workbench_root in the driver's config/nas.yaml) and offers it for deletion only when its registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name and size. The scan never reads the local folders of batches on the new places, which the Stores pane names, nor the edit benches, the VIGIL stage or the transfer ledger."><span>i</span></button>
+          <button type="button" class="tip" aria-label="About the old stage folders" title="VICARIUS lists each Voyager 1 processing folder left in the old stage folder (defaults.workbench_root in the driver's config/nas.yaml) and offers it for deletion only when its registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name and size. Each Voyager 1 folder of a batch on the new places is compared with its working copy instead. The scan never reads the edit benches, the VIGIL stage or the transfer ledger."><span>i</span></button>
         </div>
         <p class="count vt-line" data-vt="wb-roots"></p>
         <p class="count vt-line" data-vt="wb-excluded"></p>
         <div class="actions vt-actions-top">
-          <button type="button" class="btn btn-primary" data-vt="wb-scan" title="Scan the old stage folders for processing folders and compare each to its Shelf copy on the server. VICARIUS lists every difference and offers Delete only when the two copies match.">Scan old stage folders</button>
+          <button type="button" class="btn btn-primary" data-vt="wb-scan" title="Scan the old stage folders and the Voyager 1 stage of the new places for processing folders, and compare each to its Shelf copy or working copy on the server. VICARIUS lists every difference and offers Delete only when the two copies match.">Scan old stage folders</button>
         </div>
         <ul class="rows" data-vt="wb-body"></ul>
         <ul class="vt-problems" data-vt="wb-problems"></ul>
+        <div class="pane-head vt-subhead">
+          <h3 id="vt-wb-new-h">Voyager 1 stage on the new places</h3>
+          <button type="button" class="tip" aria-label="About the Voyager 1 stage on the new places" title="VICARIUS lists the Voyager 1 folder of each batch on the new places still on this machine, found from the driver's batch record and the 3D places settings, and compares it by name and size with the working copy the copies index gives for its transect. Delete appears only when the two match; a folder under another stage, an edit bench or the move tool's work folder is never offered."><span>i</span></button>
+        </div>
+        <p class="count vt-line" data-vt="wb-new-root"></p>
+        <ul class="rows" data-vt="wb-new-body"></ul>
+        <ul class="vt-problems" data-vt="wb-new-problems"></ul>
         <div class="pane-head vt-subhead">
           <h3 id="vt-wb-v2-h">Voyager 2 stage</h3>
           <button type="button" class="tip" aria-label="About the Voyager 2 stage" title="The Voyager 2 stage is the local folder Voyager 2 turns copy a transect into (defaults.voyager2_stage_root in nas.yaml), and a test run removes its own copy. A working copy can go, through the driver, once every timepoint it served reads step 2 complete with a verified Shelf output and no turn reserves the transect. An output folder is shown for comparison only and never removed here: it is the delivered product."><span>i</span></button>
