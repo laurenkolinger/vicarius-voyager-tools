@@ -150,7 +150,9 @@ class WrongRecord(Base):
     def test_hand_edited_layout_reported_not_guessed(self):
         self.b.batch["layout_version"] = "2"
         result = self.plan()
-        self.assertEqual(result["folders"], [])
+        [folder] = result["folders"]
+        self.assertEqual((folder["path"], folder["status"], folder["deletable"]),
+                         (self.b.folder, cw.STATUS_UNREADABLE, False))
         self.assertIn("layout_version '2'", result["problems"][0])
 
     def test_other_path_than_the_builds_refused_naming_both(self):

@@ -96,7 +96,7 @@ class CleanPane(unittest.TestCase):
 
     def test_the_heading_glyph_and_button_name_the_old_stage_folders(self):
         self.assertIn('<h2 id="vt-workbench-h">Clean old stage folders</h2>', self.page)
-        self.assertIn("Each Voyager 1 folder of a batch on the new places is compared with its working copy instead.",
+        self.assertIn("or for a batch on the new places its working copy, matches it file for file by name and size.",
                       self.page)
         self.assertNotIn("The scan never reads the local folders of batches on the new places", self.page)
         self.assertIn(">Scan old stage folders</button>", self.page)

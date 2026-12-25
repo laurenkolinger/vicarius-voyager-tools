@@ -383,6 +383,10 @@
 .voyager-tools .vt-field.w-day { width: 132px; }
 /* An unclaimed process: the short name wraps rather than hiding the pid chip. */
 .voyager-tools .row-name.vt-process { white-space: normal; overflow-wrap: anywhere; }
+/* Clean old stage folders: its sentences, counts and copy lines read in the body face, and a folder
+   name wraps whole instead of being cut at the pane's edge (the shared rows set both in the fixed-width face). */
+.voyager-tools #vt-workbench .row-state, .voyager-tools #vt-workbench .row-meta, .voyager-tools #vt-workbench .count { font-family: var(--font-body, 'Inter', ui-sans-serif, sans-serif); }
+.voyager-tools #vt-workbench .row-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 
 /* -- the Uploads and Timelines panes ------------------------------------------
    A list or table title under the pane heading carries its "i" glyph and, at
