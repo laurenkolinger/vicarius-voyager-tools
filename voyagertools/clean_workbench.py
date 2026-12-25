@@ -504,6 +504,19 @@ DEPOSIT_NOTE = "deposited by batch {batch_id} turn {turn_id}"
 NOTE_CLAUSE_SEPARATOR = "; "           # registry.retire_copy adds later notes after this
 STATUS_UNREADABLE = "cannot be read, left alone"
 UNREADABLE_RECORD = "The record of {batch_id} cannot be read ({reason}); its folders are left alone."
+# D6: one batch record that cannot be read, or does not have the shape, holds every folder of both cleaners,
+# because what it claims cannot be known.
+BATCH_RECORD_NAME = "batch.json"          # <runs>/<batch id>/batch.json, as the driver writes it
+BATCH_FOLDER_PREFIX = "batch_"
+UNREADABLE_RECORD_KEY = "_unreadable_record"   # a reader's stand-in for a record file that did not read
+STATUS_HELD = "held"
+HOLD_ONE = ("The driver's batch record {name} cannot be read ({reason}), so nothing can be cleaned until it is "
+            "readable or moved away by the owner.")
+HOLD_MANY = ("The driver's batch records {name} ({reason}) and {more} more cannot be read, so nothing can be cleaned "
+             "until they are readable or moved away by the owner.")
+# The type each field of a turn must have when it is present (None allowed where the driver writes None).
+TURN_TEXT_FIELDS = ("X", "Z", "deposit_dir", "transect_folder")
+NOT_RECORD = "an entry that is not a record"
 
 
 class NewPlacesRefused(ValueError):
@@ -598,6 +611,186 @@ def _local_root(settings, name: str) -> str | None:
                 and place.root.startswith("/"):
             return _norm(place.root)
     return None
+
+
+def _type_word(value) -> str:
+    """A value's JSON type in plain words, for a shape fault: "a number", "null", "a list"."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, str):
+        return "text"
+    if isinstance(value, list):
+        return "a list"
+    return "an object" if isinstance(value, Mapping) else type(value).__name__
+
+
+def _list_fault(where: str, value, item_is_text: bool) -> str:
+    """'' when `value` is a list (of text when item_is_text, else of objects); else the clause naming `where`."""
+    if not isinstance(value, list):
+        return f"{where} is {_type_word(value)}, not a list"
+    for index, item in enumerate(value):
+        ok = isinstance(item, str) if item_is_text else isinstance(item, Mapping)
+        if not ok:
+            return f"{where}[{index}] is {_type_word(item)}, not {'text' if item_is_text else 'an object'}"
+    return ""
+
+
+def _deposit_set_fault(where: str, entries) -> str:
+    """'' when a deposit_set is a list of objects whose readable_ids and processing_location have their types."""
+    fault = _list_fault(f"{where}.deposit_set", entries, item_is_text=False)
+    for index, entry in enumerate(entries if not fault else ()):
+        at = f"{where}.deposit_set[{index}]"
+        if "readable_ids" in entry:
+            fault = _list_fault(f"{at}.readable_ids", entry["readable_ids"], item_is_text=True)
+        location = entry.get("processing_location")
+        if not fault and location is not None and not isinstance(location, str):
+            fault = f"{at}.processing_location is {_type_word(location)}, not text"
+        if fault:
+            break
+    return fault
+
+
+def _turn_fault(index: int, turn) -> str:
+    """'' when one turn has the shape the cleaners read; else the clause naming its first wrong field."""
+    where = f"turns[{index}]"
+    if not isinstance(turn, Mapping):
+        return f"{where} is {_type_word(turn)}, not an object"
+    select = turn.get("select")
+    if select is not None and not isinstance(select, Mapping):
+        return f"{where}.select is {_type_word(select)}, not an object"
+    if isinstance(select, Mapping) and "ids" in select:
+        fault = _list_fault(f"{where}.select.ids", select["ids"], item_is_text=True)
+        if fault:
+            return fault
+    if "deposit_set" in turn:
+        fault = _deposit_set_fault(where, turn["deposit_set"])
+        if fault:
+            return fault
+    shelf = turn.get("shelf")
+    if shelf is not None and not isinstance(shelf, Mapping):
+        return f"{where}.shelf is {_type_word(shelf)}, not an object"
+    for name, value in (shelf or {}).items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            return f"{where}.shelf[{name!r}] is {_type_word(value)}, not text"
+    for key in TURN_TEXT_FIELDS:
+        if turn.get(key) is not None and not isinstance(turn[key], str):
+            return f"{where}.{key} is {_type_word(turn[key])}, not text"
+    if turn.get("copy_ids") is not None:
+        return _list_fault(f"{where}.copy_ids", turn["copy_ids"], item_is_text=True)
+    return ""
+
+
+def batch_record_fault(record) -> str:
+    """'' when a batch record has the shape every cleaner reads; else one clause naming the first wrong field.
+
+    The shape: an object whose turns is a list of objects; in each turn, select an
+    object (or null) whose ids, when present, is a list of text; deposit_set, when
+    present, a list of objects whose readable_ids is a list of text and whose
+    processing_location is text; shelf an object of text (or null); X, Z,
+    deposit_dir and transect_folder text (or null); copy_ids a list of text (or null).
+
+    Example:
+        batch_record_fault({"turns": 7}) == "turns is a number, not a list"
+    """
+    if not isinstance(record, Mapping):
+        return f"it is {_type_word(record)}, not an object"
+    if "turns" not in record:
+        return "it holds no turns"
+    if not isinstance(record["turns"], list):
+        return f"turns is {_type_word(record['turns'])}, not a list"
+    for index, turn in enumerate(record["turns"]):
+        fault = _turn_fault(index, turn)
+        if fault:
+            return fault
+    return ""
+
+
+def _unreadable_marker(path, reason) -> dict:
+    """The stand-in a reader returns for a record file that did not read, naming the file and why."""
+    return {UNREADABLE_RECORD_KEY: str(path), "error": str(reason).strip().rstrip(".") or "unknown reason"}
+
+
+def read_batch_records(runs_dir, load: Callable) -> list:
+    """Every batch record under `runs_dir` (<batch_*>/batch.json), each read with `load` and its shape checked.
+
+    A record file that does not open, does not parse, is not an object or does not
+    have the shape (batch_record_fault) comes back as a stand-in naming the file
+    and why (UNREADABLE_RECORD_KEY), never dropped: what it claims cannot be
+    known, so split_batch_records holds every folder while it is there. A link
+    named batch.json that points nowhere is such a file too.
+
+    Raises:
+        OSError: `runs_dir` cannot be listed (naming it).
+    """
+    try:
+        folders = sorted(entry for entry in os.listdir(runs_dir) if entry.startswith(BATCH_FOLDER_PREFIX))
+    except OSError as exc:
+        raise OSError(f"the driver's runs folder {runs_dir} cannot be listed: {exc}") from exc
+    out = []
+    for folder in folders:
+        path = os.path.join(str(runs_dir), folder, BATCH_RECORD_NAME)
+        if not os.path.lexists(path):
+            continue        # a batch folder with no record names nothing
+        try:
+            record = load(path)
+        except (OSError, ValueError, TypeError) as exc:
+            out.append(_unreadable_marker(path, exc))
+            continue
+        fault = batch_record_fault(record)
+        out.append(_unreadable_marker(path, fault) if fault else record)
+    return out
+
+
+def split_batch_records(items) -> tuple[list, list]:
+    """(records, unreadable): the records with the shape, and [(name, why)] for every other item.
+
+    `items` is what a reader gives (read_batch_records, or a seam a test sets): a stand-in
+    names its file; a record without the shape is named by its batch id; anything else is
+    an entry that is not a record.
+    """
+    records, unreadable = [], []
+    for item in items or ():
+        if isinstance(item, Mapping) and UNREADABLE_RECORD_KEY in item:
+            unreadable.append((str(item[UNREADABLE_RECORD_KEY]), str(item.get("error") or "unknown reason")))
+            continue
+        fault = batch_record_fault(item)
+        if not fault:
+            records.append(item)
+        elif isinstance(item, Mapping):
+            unreadable.append((f"the record of {item.get('batch_id') or 'a batch'}", fault))
+        else:
+            unreadable.append((NOT_RECORD, fault))
+    return records, unreadable
+
+
+def hold_sentence(unreadable) -> str:
+    """The one sentence that holds every folder while a batch record cannot be read; '' when none is unreadable."""
+    if not unreadable:
+        return ""
+    name, reason = unreadable[0]
+    if len(unreadable) == 1:
+        return HOLD_ONE.format(name=name, reason=reason)
+    return HOLD_MANY.format(name=name, reason=reason, more=len(unreadable) - 1)
+
+
+def hold_rows(rows, sentence: str) -> list:
+    """`rows` with every offered row withdrawn while `sentence` holds: deletable False, status held, no detail.
+
+    A row that was not offered keeps its own status and detail; nothing changes when
+    `sentence` is empty.
+    """
+    if not sentence:
+        return list(rows or [])
+    out = []
+    for row in rows or []:
+        if isinstance(row, dict) and row.get("deletable"):
+            row = dict(row, deletable=False, status=STATUS_HELD, detail="")
+        out.append(row)
+    return out
 
 
 def driver_tokens(batch: Mapping, upto: int | None = None) -> tuple[list, list]:
@@ -782,9 +975,50 @@ def _recorded_folder(turn: Mapping) -> str:
     return _norm(posixpath.join(base, match["transect"] + PROJECT_SUFFIX))
 
 
+def _same_path(value, path: str) -> bool:
+    """True when `value` is text naming `path` once "." parts and doubled slashes are folded."""
+    return isinstance(value, str) and value.startswith("/") and "\0" not in value and _norm(value) == path
+
+
+def _local_claim(other: Mapping, folder: str) -> str:
+    """The field of another turn that names this local folder ("X", "deposit_set"), or ''."""
+    if _recorded_folder(other) == folder:
+        return "X"
+    entries = other.get("deposit_set") if isinstance(other.get("deposit_set"), list) else []
+    if any(isinstance(e, Mapping) and _same_path(e.get("processing_location"), folder) for e in entries):
+        return "deposit_set processing_location"
+    return ""
+
+
+def _working_claim(other: Mapping, working: str, own_copy_ids) -> str:
+    """The field of another turn that names this working copy at any stage of its deposit, or ''.
+
+    The driver writes deposit_dir and Z (the transect folder on the working place, the
+    working copy's parent) at its sizing step, shelf (the working copy itself) once the
+    copy has finished, and copy_ids (the copies index lines it wrote or took back).
+    """
+    parent = posixpath.dirname(working)
+    for key in ("deposit_dir", "Z"):
+        if _same_path(other.get(key), parent) or _same_path(other.get(key), working):
+            return key
+    shelf = other.get("shelf") if isinstance(other.get("shelf"), Mapping) else {}
+    if any(_same_path(value, working) for value in shelf.values()):
+        return "shelf"
+    ids = other.get("copy_ids") if isinstance(other.get("copy_ids"), list) else []
+    if any(isinstance(cid, str) and cid in own_copy_ids for cid in ids):
+        return "copy_ids"
+    return ""
+
+
 def claimed_elsewhere(batch: Mapping, turn: Mapping, batches, folder: str, working: str) -> str | None:
-    """A refusal when another turn of any record (one that cannot be read included) records this local folder,
-    or recorded a deposit into this working copy; None when only this turn does."""
+    """A refusal when another turn of any batch record names this local folder or this working copy; None otherwise.
+
+    The working copy counts as named at every stage of the other turn's deposit:
+    chosen (deposit_dir, Z), copying, copied (shelf), failed or paused, and through a
+    copy id this turn also recorded; the sentence names the other batch, turn and field.
+    """
+    own_copy_ids = {c for c in turn.get("copy_ids") or [] if isinstance(c, str)} \
+        if isinstance(turn.get("copy_ids"), list) else set()
     for other_batch in batches or ():
         if not isinstance(other_batch, Mapping):
             continue
@@ -793,12 +1027,14 @@ def claimed_elsewhere(batch: Mapping, turn: Mapping, batches, folder: str, worki
             if not isinstance(other, Mapping) or (other_batch is batch and other is turn):
                 continue
             who = f"turn {other.get('id')} of {other_batch.get('batch_id') or '?'}"
-            if _recorded_folder(other) == folder:
-                return f"{folder} is also recorded by {who}, so it cannot be shown to be this turn's own; it stays."
-            shelf = other.get("shelf") if isinstance(other.get("shelf"), Mapping) else {}
-            if any(isinstance(v, str) and "\0" not in v and _norm(v) == working for v in shelf.values()):
-                return (f"{who} also deposited into the working copy {working}, so it cannot be shown to hold this "
-                        f"turn's build; {folder} stays.")
+            field = _local_claim(other, folder)
+            if field:
+                return (f"{folder} is also recorded by {who} (its {field}), so it cannot be shown to be this turn's "
+                        f"own; it stays.")
+            field = _working_claim(other, working, own_copy_ids)
+            if field:
+                return (f"{who} names the working copy {working} (its {field}, at status "
+                        f"{other.get('status')!r}), so it cannot be shown to hold this turn's build; {folder} stays.")
     return None
 
 
@@ -1056,13 +1292,16 @@ def plan_new_builds(layout, settings, batches, copies, local_snapshot_fn: Callab
                     is_live_fn: Callable, *, places_error: str = "") -> dict:
     """One plan per folder on disk of every Voyager 1 batch on the new places, and a sentence per unreadable record.
 
+    While any record cannot be read or does not have the shape (split_batch_records),
+    every folder is still listed but none is offered, and the one hold sentence leads
+    the problems: what that record claims cannot be known.
+
     Returns:
         {"folders": [plan_new_build dicts], "problems": [sentences]}.
     """
+    batches, held = split_batch_records(batches)
     folders, problems, unreadable = [], [], []
-    for batch in batches or ():
-        if not isinstance(batch, Mapping):
-            continue
+    for batch in batches:
         try:
             if layout_of(batch) != LAYOUT_NEW_PLACES or batch.get("lane") not in (None, VOYAGER1_LANE):
                 continue
@@ -1085,7 +1324,8 @@ def plan_new_builds(layout, settings, batches, copies, local_snapshot_fn: Callab
         if not rows:    # each unreadable record is named once: on its folders' rows, or in one problem line
             problems.append(why)
     folders.sort(key=lambda f: f["path"])
-    return {"folders": folders, "problems": problems}
+    hold = hold_sentence(held)
+    return {"folders": hold_rows(folders, hold), "problems": ([hold] if hold else []) + problems}
 
 
 def _left_alone(layout, settings, batch: Mapping, why: str) -> list[dict]:
@@ -1112,15 +1352,17 @@ def turn_for_folder(layout, settings, path, batches) -> tuple[Mapping, Mapping]:
     """(batch, turn) of the batch on the new places whose build folder is exactly `path`.
 
     Raises:
-        NewPlacesRefused: no batch, or more than one, gives this folder (each named).
+        NewPlacesRefused: a batch record cannot be read or does not have the shape (the hold
+            sentence), or no batch, or more than one, gives this folder (each named).
     """
     if settings is None:
         raise NewPlacesRefused(places_error_sentence("no settings were given"))
     asked = _require_plain_path(path)
+    batches, held = split_batch_records(batches)
+    if held:
+        raise NewPlacesRefused(hold_sentence(held))
     found = []
-    for batch in batches or ():
-        if not isinstance(batch, Mapping):
-            continue
+    for batch in batches:
         try:
             if layout_of(batch) != LAYOUT_NEW_PLACES:
                 continue
@@ -1179,4 +1421,6 @@ __all__ = [
     "working_copy_of", "anchored_new_build", "plan_new_build", "plan_new_builds", "turn_for_folder",
     "delete_new_build", "new_places_exclusions", "crossing_point", "rows_on_new_places", "BatchUnreadable",
     "NoWorkingCopy", "STATUS_UNREADABLE", "UNSAFE_LOCATION", "store_name", "require_settled", "claimed_elsewhere",
+    "batch_record_fault", "read_batch_records", "split_batch_records", "hold_sentence", "hold_rows", "STATUS_HELD",
+    "UNREADABLE_RECORD_KEY",
 ]

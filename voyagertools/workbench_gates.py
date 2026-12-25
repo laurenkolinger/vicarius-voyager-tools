@@ -91,7 +91,6 @@ UNREADABLE_KEY = "_unreadable"
 COPY_WORDS_OLD, COPY_WORDS_NEW = "the Shelf", "the working copy"
 COPY_LABEL_OLD, COPY_LABEL_NEW = "Shelf", "working"
 VOYAGER1_STAGE = "voyager1"   # layout3d.LOCAL_STAGES: the stage a Voyager 1 build of the new places sits in
-BATCH_RECORD_NAME = "batch.json"
 
 VICARIUS_ROOT = Path(os.environ.get("VICARIUS_ROOT") or "/mnt/rip/vicarius_drive/vicarius")
 DRIVER_CLONE = VICARIUS_ROOT / "modules" / "driver" / "github_repo"
@@ -282,6 +281,21 @@ def _new_places_stage(deps: Deps) -> str | None:
         raise CheckFailed(f"The places settings give no Voyager 1 stage folder: {exc}") from exc
 
 
+def _held(deps: Deps) -> str:
+    """The hold sentence while a batch record cannot be read or does not have the shape; '' otherwise.
+
+    Raises:
+        CheckFailed: the batch records cannot be listed at all.
+    """
+    if not deps.list_batch_records:
+        return ""
+    try:
+        _records, unreadable = cw.split_batch_records(deps.list_batch_records())
+    except (OSError, ValueError) as exc:
+        raise CheckFailed(f"The driver's batch records could not be read: {exc}") from exc
+    return cw.hold_sentence(unreadable)
+
+
 def _resolve_new_build(path: str, deps: Deps) -> Folder:
     """The Folder of a build on the new places: its own batch and turn, its folder anchored, its working copy indexed."""
     try:
@@ -321,6 +335,9 @@ def resolve_folder(path: str, deps: Deps) -> Folder:
     """
     stage = _new_places_stage(deps)
     plain = os.path.normpath(path) if isinstance(path, str) and path else ""
+    hold = _held(deps)
+    if hold:  # a batch record that cannot be read may claim any folder, old or new
+        raise CheckFailed(hold)
     if stage and inside(plain, stage):
         return _resolve_new_build(path, deps)
     if deps.places is None and deps.places_error and not inside(plain, deps.workbench_root):
@@ -709,7 +726,8 @@ def _new_places_batches(deps: Deps) -> list[dict]:
     if stage is None:
         return []
     out = []
-    for record in deps.list_batch_records():
+    records, _unreadable = cw.split_batch_records(deps.list_batch_records())
+    for record in records:
         try:
             if not isinstance(record, dict) or cw.layout_of(record) != cw.LAYOUT_NEW_PLACES:
                 continue
@@ -1237,19 +1255,15 @@ def _load_places() -> tuple:
 
 
 def load_batch_records(runs_dir: Path = RUNS_DIR) -> list[dict]:
-    """Every readable driver batch record under `runs_dir` (<batch id>/batch.json); an unreadable one is left out.
+    """Every driver batch record under `runs_dir` (<batch id>/batch.json), read by clean_workbench.read_batch_records.
 
-    A build whose record is left out is then found by no record, so its folder is refused, never guessed.
+    A record that does not open, parse or have the shape comes back as a stand-in naming
+    its file, so every check refuses every folder while it is there (_held).
+
+    Raises:
+        OSError: `runs_dir` cannot be listed.
     """
-    records = []
-    for path in sorted(Path(runs_dir).glob(f"batch_*/{BATCH_RECORD_NAME}")):
-        try:
-            record = load_json(path)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
+    return cw.read_batch_records(runs_dir, lambda path: load_json(Path(path)))
 
 
 def _working_copies(registry) -> list:

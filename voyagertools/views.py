@@ -159,7 +159,6 @@ REWIND_TARGET_WORDS = dict(rewind.TARGET_WORDS, **{rewind_voyager2.TARGET_BEFORE
 PHASE_VOYAGER1, PHASE_VOYAGER2 = "voyager1", "voyager2"
 # The driver's batch records (runs/<batch id>/batch.json), read with the driver's own reader.
 DRIVER_RUNS_DIR = DRIVER_CLONE / "runs"
-BATCH_RECORD_GLOB = "batch_*/batch.json"
 WHY_NO_BATCH_RECORDS = ("The driver's batch records could not be read ({reason}); VICARIUS removes nothing of a "
                         "build on the new places until they can.")
 NEW_STAGE_LABEL = "the Voyager 1 stage folder of the new places"
@@ -480,24 +479,16 @@ def _places_default() -> tuple:
 def _batch_records_default() -> list[dict]:
     """Every driver batch record, each read with the driver's own reader (driver.state.load_batch).
 
-    A record that does not read is left out, so the build it made is found by
-    no record and refused, never guessed.
+    A record that does not open, parse or have the shape comes back as the
+    stand-in clean_workbench.read_batch_records makes, naming its file, so the
+    cleaners hold every folder while it is there.
 
     Raises:
         OSError: the driver's runs folder cannot be listed.
     """
     if not DRIVER_RUNS_DIR.is_dir():
         raise OSError(f"{DRIVER_RUNS_DIR} is not a folder")
-    load = _driver_module("state").load_batch
-    records = []
-    for path in sorted(DRIVER_RUNS_DIR.glob(BATCH_RECORD_GLOB)):
-        try:
-            record = load(str(path))
-        except (OSError, ValueError):
-            continue
-        if isinstance(record, dict):
-            records.append(record)
-    return records
+    return clean_workbench.read_batch_records(DRIVER_RUNS_DIR, _driver_module("state").load_batch)
 
 
 def _working_copies_default() -> list[dict]:
@@ -1023,12 +1014,17 @@ def _new_places(need_builds: bool = True) -> dict:
          settings did not read, which judges an old build exactly as
          before), "stage" (the Voyager 1 stage folder of the new places or
          None), "fence" ([(label, folder)] the old walk never enters),
-         "batches", "copies", "refusal" ("" when every input read, else the
-         one sentence that refuses a build on the new places)}.
+         "batches" (the records with the shape), "copies", "refusal" (""
+         when every input read, else the one sentence that refuses a build
+         on the new places), "hold" ("" when every batch record read and has
+         the shape, else the one sentence that holds every folder of the
+         Clean pane, old and new, at the scan and at the click)}.
     """
     layout, settings, error = deps.places()
     out = {"layout": layout, "settings": settings, "error": error, "is_new_store": None, "stage": None,
-           "fence": [], "batches": [], "copies": [], "refusal": ""}
+           "fence": [], "batches": [], "copies": [], "refusal": "", "hold": ""}
+    records = _batch_inputs() if need_builds else {}
+    out["hold"] = records.get("hold", "")
     if settings is None:
         out["refusal"] = clean_workbench.places_error_sentence(error)
         return out
@@ -1041,21 +1037,32 @@ def _new_places(need_builds: bool = True) -> dict:
         return out
     out["stage"] = stage
     if need_builds:
-        out.update(_build_inputs())
+        out.update(records)
+        if not out["refusal"]:
+            out.update(_copies_input())
     return out
 
 
-def _build_inputs() -> dict:
-    """{"batches", "copies", "refusal"}: the driver's batch records and the working copy lines, or the sentence why not."""
+def _batch_inputs() -> dict:
+    """{"batches", "hold"} from the driver's batch records, or {"refusal"} when they cannot be listed.
+
+    Every record is judged once (clean_workbench.split_batch_records): the ones with the
+    shape go on; any other makes the hold sentence.
+    """
     try:
-        batches = list(deps.batch_records())
+        items = list(deps.batch_records())
     except Exception as exc:  # noqa: BLE001  (any reader failure refuses every build on the new places)
         return {"refusal": WHY_NO_BATCH_RECORDS.format(reason=_reason(exc))}
+    batches, unreadable = clean_workbench.split_batch_records(items)
+    return {"batches": batches, "hold": clean_workbench.hold_sentence(unreadable)}
+
+
+def _copies_input() -> dict:
+    """{"copies"}: the working copy lines of the copies index, or {"refusal"} with the sentence why not."""
     try:
-        copies = list(deps.working_copies())
+        return {"copies": list(deps.working_copies())}
     except Exception as exc:  # noqa: BLE001  (the registry library's error classes all mean: the index did not read)
         return {"refusal": WHY_NO_WORKING_COPIES.format(reason=_reason(exc))}
-    return {"batches": batches, "copies": copies}
 
 
 def _old_walk_fence(places: Mapping, roots) -> list:
@@ -1070,7 +1077,19 @@ def _scan_new_places(places: Mapping, registry) -> dict:
     found = clean_workbench.plan_new_builds(places["layout"], places["settings"], places["batches"],
                                             places["copies"], deps.local_snapshot, deps.remote_snapshot,
                                             registry.run_is_live)
-    return dict(found, stage=places["stage"])
+    return dict(found, folders=clean_workbench.hold_rows(found["folders"], places["hold"]), stage=places["stage"])
+
+
+def _held_scan(result: dict, hold: str) -> dict:
+    """The scan answer with no folder offered in any section and the hold sentence first, while `hold` is set."""
+    if not hold:
+        return result
+    result["folders"] = clean_workbench.hold_rows(result.get("folders"), hold)
+    stage = result.get("voyager2_stage")
+    if isinstance(stage, dict):
+        stage["folders"] = clean_workbench.hold_rows(stage.get("folders"), hold)
+    result["problems"] = [hold] + list(result.get("problems") or [])
+    return result
 
 
 @voyager_tools_bp.route("/api/workbench", methods=["GET"])
@@ -1083,9 +1102,10 @@ def api_workbench():
     places = _new_places()
     new_places = _scan_new_places(places, registry)
     if not roots:
-        return jsonify({"roots": [], "folders": [], "excluded": [], "voyager2_stage": None, "new_places": new_places,
-                        "problems": ["No old stage folder is configured in the driver's config/nas.yaml "
-                                     "(defaults.workbench_root)."]})
+        return jsonify(_held_scan({"roots": [], "folders": [], "excluded": [], "voyager2_stage": None,
+                                   "new_places": new_places,
+                                   "problems": ["No old stage folder is configured in the driver's config/nas.yaml "
+                                                "(defaults.workbench_root)."]}, places["hold"]))
     layout = deps.stage_layout()
     rows = registry.load()
     result = clean_workbench.plan(roots, rows, deps.local_snapshot, deps.remote_snapshot, registry.run_is_live,
@@ -1097,7 +1117,7 @@ def api_workbench():
                                                           is_new_store=places["is_new_store"])
                                 if stage else None)
     result["new_places"] = new_places
-    return jsonify(result)
+    return jsonify(_held_scan(result, places["hold"]))
 
 
 def _inside_real(path: str, root: str | None) -> bool:
@@ -1216,6 +1236,8 @@ def api_workbench_delete():
     layout = deps.stage_layout()
     stage = layout.get("voyager2_stage")
     places = _new_places()
+    if places["hold"]:  # a batch record that cannot be read may claim any folder: nothing is removed
+        raise RequestError(places["hold"], HTTP_CONFLICT)
     if os.path.isabs(path) and _inside_real(path, stage):
         result = _delete_stage_copy(path, stage, initials, registry, places["is_new_store"])
         return jsonify({"ok": True, **result})

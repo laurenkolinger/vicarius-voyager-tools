@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
+from voyagertools import clean_workbench as cw  # noqa: E402
 from voyagertools import workbench_gates as wg  # noqa: E402
 import places_fixture as pf  # noqa: E402
 
@@ -177,15 +178,19 @@ class ListBatchesNewPlaces(NewBuildCase):
 
 
 class BatchRecords(unittest.TestCase):
-    def test_unreadable_record_left_out_and_others_read(self):
+    def test_unreadable_record_comes_back_named_and_others_read(self):
         runs = tempfile.mkdtemp(prefix="vt-gn-runs-")
         try:
-            for name, text in (("batch_20261225-080012", '{"batch_id": "batch_20261225-080012"}'),
+            for name, text in (("batch_20261225-080012", '{"batch_id": "batch_20261225-080012", "turns": []}'),
                                ("batch_20261225-090000", "{not json"), ("batch_20261225-100000", "[1, 2]")):
                 os.makedirs(os.path.join(runs, name))
                 Path(runs, name, "batch.json").write_text(text, encoding="utf-8")
             os.makedirs(os.path.join(runs, "other"))
-            self.assertEqual(wg.load_batch_records(Path(runs)), [{"batch_id": "batch_20261225-080012"}])
+            records, unreadable = cw.split_batch_records(wg.load_batch_records(Path(runs)))
+            self.assertEqual(records, [{"batch_id": "batch_20261225-080012", "turns": []}])
+            self.assertEqual([name for name, _why in unreadable],
+                             [os.path.join(runs, "batch_20261225-090000", "batch.json"),
+                              os.path.join(runs, "batch_20261225-100000", "batch.json")])
         finally:
             shutil.rmtree(runs, ignore_errors=True)
 
