@@ -18,6 +18,7 @@ Run from the clone root:
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -101,6 +102,51 @@ class EditorKeysTests(unittest.TestCase):
     def test_no_schema_or_no_values_is_empty(self):
         self.assertEqual(editor_keys(None, {}), {"paths": [], "missing": 0})
         self.assertEqual(editor_keys({"keys": [{"path": "x"}]}, None), {"paths": [], "missing": 1})
+
+
+# Loads the real script the same way, then prints textRows for each value given.
+ROWS_HARNESS = HARNESS.split("const out =")[0] + r"""
+process.stdout.write(JSON.stringify(input.values.map((v) => context.window.VoyagerTools.textRows(v))));
+"""
+
+
+def text_rows(values: list) -> list:
+    """What textRows returns for each of `values`, run in node."""
+    payload = json.dumps({"js": str(JS_PATH), "values": values})
+    done = subprocess.run([shutil.which("node"), "-e", ROWS_HARNESS], input=payload, capture_output=True,
+                          text=True, timeout=NODE_TIMEOUT_S)
+    if done.returncode != 0:
+        raise AssertionError(f"node failed: {done.stderr}")
+    return json.loads(done.stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed on this box")
+class TextRowsTests(unittest.TestCase):
+    """textRows: a text value of more than 40 characters gets a full-width box
+    of one row per 90 characters, at most 6, so a program path or the
+    Sketchfab description reads whole; shorter text keeps the one-line field."""
+
+    def test_short_text_keeps_the_one_line_field(self):
+        self.assertEqual(text_rows(["", "model", "x" * 40, None]), [0, 0, 0, 0])
+
+    def test_a_program_path_gets_one_full_width_row(self):
+        path = "/opt/conda/envs/vicarius-vanguard/bin/python-with-a-longer-name"
+        self.assertEqual(text_rows(["x" * 41, path]), [1, 1])
+
+    def test_the_sketchfab_description_gets_one_row_per_90_characters(self):
+        self.assertEqual(text_rows(["x" * 90, "x" * 91, "x" * 430]), [1, 2, 5])
+
+    def test_very_long_text_stops_at_six_rows(self):
+        self.assertEqual(text_rows(["x" * 100_000]), [6])
+
+    def test_a_number_counts_by_its_digits(self):
+        self.assertEqual(text_rows([12345]), [0])
+
+    def test_the_asset_version_moved_with_the_text_box(self):
+        views_text = (CLONE / "voyagertools" / "views.py").read_text(encoding="utf-8")
+        stamp = re.search(r'^ASSET_VERSION = "(\d{8}[a-z])"$', views_text, re.MULTILINE)
+        self.assertIsNotNone(stamp)
+        self.assertGreaterEqual(stamp.group(1), "20261225a")
 
 
 if __name__ == "__main__":

@@ -1393,7 +1393,10 @@
       if (key.type === "list") {
         return '<textarea class="vt-field" rows="3"' + attrs + ">" + esc(JSON.stringify(value === undefined ? [] : value)) + "</textarea>";
       }
-      return '<input type="text" class="vt-field"' + attrs + ' value="' + esc(value === undefined || value === null ? "" : value) + '" />';
+      var text = value === undefined || value === null ? "" : value;
+      var rows = textRows(text);
+      if (rows) return '<textarea class="vt-field" rows="' + rows + '" spellcheck="false"' + attrs + ">" + esc(text) + "</textarea>";
+      return '<input type="text" class="vt-field"' + attrs + ' value="' + esc(text) + '" />';
     }
 
     function renderEditor(schema, values) {
@@ -1604,6 +1607,19 @@
     return path.split(".").reduce(function (node, key) { return node && typeof node === "object" ? node[key] : undefined; }, values);
   }
 
+  // textRows(value): 0 when a text value fits the one-line field, else the
+  // rows of the full-width box that shows it whole (one per TEXT_ROW_CHARS
+  // characters, at most MAX_TEXT_ROWS), so a program path or a description
+  // reads in full instead of clipped.
+  var LONG_TEXT_CHARS = 40;
+  var TEXT_ROW_CHARS = 90;
+  var MAX_TEXT_ROWS = 6;
+  function textRows(value) {
+    var length = value === undefined || value === null ? 0 : String(value).length;
+    if (length <= LONG_TEXT_CHARS) return 0;
+    return Math.min(MAX_TEXT_ROWS, Math.ceil(length / TEXT_ROW_CHARS));
+  }
+
   // The schema keys the editor shows for a loaded file: only those the file
   // holds, so a save never invents a value for a key the file lacks (a
   // legacy version file with none of the schema's keys shows no field at
@@ -1700,7 +1716,7 @@
   var pending = (window.VoyagerTools && window.VoyagerTools._pendingPanes) || [];
   window.VoyagerTools = Object.assign(window.VoyagerTools || {}, {
     mount: mount, mountPanel: mountPanel, registerPane: registerPane, scopeCss: scopeCss, editorKeys: editorKeys,
-    _pendingPanes: []
+    textRows: textRows, _pendingPanes: []
   });
   pending.forEach(function (entry) { registerPane(entry[0], entry[1]); });
 
