@@ -526,6 +526,60 @@ class Reads(StoresCase):
         self.assertEqual(self.client_fake.calls, [])
 
 
+class FakeAnswer:
+    """A urllib answer holding one body."""
+
+    def __init__(self, body: bytes):
+        self.body = body
+
+    def read(self, size=-1):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeOpener:
+    """A urllib opener that records each request and answers one JSON object."""
+
+    def __init__(self, answer):
+        self.requests = []
+        self.answer = answer
+
+    def open(self, request, timeout=None):
+        self.requests.append((request, timeout))
+        return FakeAnswer(json.dumps(self.answer).encode("utf-8"))
+
+
+class ClientCalls(unittest.TestCase):
+    def test_stores_reads_the_route(self):
+        opener = FakeOpener({"readings": [], "reports": [], "settings_error": None})
+        client = dc.DriverClient("http://127.0.0.1:5093", opener=opener)
+        self.assertEqual(client.stores()["readings"], [])
+        request, timeout = opener.requests[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertTrue(request.full_url.startswith("http://127.0.0.1:5093/api/stores?"))
+        self.assertEqual(timeout, dc.STORES_TIMEOUT_S)
+
+    def test_write_test_posts_place_and_initials(self):
+        opener = FakeOpener({"place": "archivea_test", "write_test": "passed"})
+        client = dc.DriverClient("http://127.0.0.1:5093", opener=opener)
+        self.assertEqual(client.write_test("archivea_test", "LO")["write_test"], "passed")
+        request, timeout = opener.requests[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertIn("/api/stores/write-test?", request.full_url)
+        self.assertEqual(json.loads(request.data), {"place": "archivea_test", "initials": "LO"})
+        self.assertEqual(timeout, dc.WRITE_TEST_TIMEOUT_S)
+        for place, initials in (("", "LO"), ("x" * 64, "LO"), ("archivea_test", ""), (7, "LO")):
+            with self.subTest(place=place, initials=initials):
+                with self.assertRaises(dc.DriverError):
+                    client.write_test(place, initials)
+        self.assertEqual(len(opener.requests), 1)
+
+
 class Discovery(unittest.TestCase):
     def test_panes_discovered_by_glob(self):
         tmp = tempfile.mkdtemp(prefix="vt_panes_test_")

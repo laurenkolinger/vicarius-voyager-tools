@@ -62,9 +62,11 @@ The list at the left groups the panes, and the right side shows one pane at a ti
 |---|---|
 | Records | Atlas edit, Camera model, Edit rows, Prompts doc |
 | Manual edit | Review queue, Uploads, Timelines, Manual edit settings, Shelf copy, Clean manual edit run |
-| Voyager | Voyager run settings, Voyager 1 batch, Parameter defaults, Rewind, Spot redo, Clean workbench |
+| Voyager | Voyager run settings, Voyager 1 batch, Parameter defaults, Rewind, Spot redo, Clean workbench, Stores |
 | Desktop | Module locks, Module details, Appearance, Driver settings, GPU ladder |
 | History | Settings history |
+
+A pane file named `voyagertools/<name>_pane.py` with a `register(blueprint)` function is found by its name at start (`views.discover_panes`): it adds its own routes and answers its title, template, script, tab tooltip and admin flag, and its tab follows the Voyager group's own tabs, in file name order. A new pane is new files only.
 
 ### The settings panes
 
@@ -88,6 +90,17 @@ The Voyager 1 batch pane (`static/vt_v1runs.js`, `templates/voyager_tools/panes_
 - **The turn table**: one row per turn with its number, transect and full site name, the four videos, a status chip, the video being built with its hours against the limit, and these flags: over the limit, build process gone (a running turn whose own build process, reported by the driver as job_alive, is no longer alive) and flushed (who, when, why, and the turn it was put back as). Flush shows for a running or paused turn; Up, Down and To end show for a pending turn while the batch is idle or paused; the batch line says so while it runs.
 - **Flush**: opens the driver's preview under the table (the videos going back to the Archive, the Workbench folder and its size in GB, finished videos that are lost with the transect, the build processes that are ended), then a form with initials (starting on the `initials` parameter of the page address, else the remembered value, never a default), a required reason, "Put it back at the end of the queue" and "Carry on with the next transect" (both ticked), and a last confirmation. The driver refuses a flush once a deposit of the turn has started. A refusal with no rows shows its sentence alone. A flush can take minutes (the build is ended, then the Workbench folder is deleted), so its call waits up to 15 minutes (`FLUSH_TIMEOUT_S` in `voyagertools/driver_client.py`, 900 seconds); meanwhile the form is shut and one line says what is happening. If the call still gets no answer, the pane reads the driver's status again and reports what it shows for the turn.
 - **Shelf folder of this batch**: a form starting on the batch's current Shelf with initials and a required reason; the driver applies it to the turns not yet deposited and refuses it while a deposit is in progress; the answer names the turns it applies to.
+
+### The Stores pane
+
+The Stores pane (`voyagertools/stores_pane.py`, `templates/voyager_tools/panes_stores.html`, `static/vt_stores.js`) is where an admin changes the store settings of the 3D program, the file `/mnt/rip/vicarius_drive/vicarius/_METADATA/3d/places3d.json`, which the path library `layout3d` alone writes. A store is one role of storage and a place is one shared folder on the storage server: working copies (the whole Voyager 1 project of a transect while it is built, edited and run through Voyager 2), finished seasons (filled in list order) and products. Every change needs admin mode, initials (starting on the `initials` parameter of the page address, else the remembered value, never a default) and a confirmation.
+
+- **Assign a role**: Add place takes the shared folder's name exactly as DSM shows it, a reserve in GB and a role. VICARIUS finds `/volume<N>/<name>` over the driver's login and refuses a name found on no volume or on two, runs the driver's write test there (1,024 bytes written, read back, compared and removed), and saves the place at the end of the role's list only when the test passed. A name already in the settings, in any case, is refused.
+- **Add a place**: a new drive is first installed and shared by the drive procedure, `/mnt/rip/vicarius_drive/vicarius/_DOCS/SOPs/SERVER_DRIVE_INSTALL_SOP.md`; its last step is Add place here. No restart is needed: the driver and the storage view read the settings file at each use.
+- **Set a reserve**: the reserve is the free space no write may take the place below; a write is refused when the free space less the write's size times 1.25 falls under it. The pane sets it when the place is added and has no control yet to change it afterwards.
+- **Change roles between batches**: a batch records its store plan when it starts, so a change touches only batches made afterwards; a place added to the end of the finished list also serves open batches, because it only adds room. Set read only stops every new write to a place and keeps it readable; the pane never removes a place, and the library refuses to remove one any copy still names.
+- **The switch**: "New batches use the new places" sets the layout that every batch, turn and job made from then on records (`layout_version_for_new_batches`: 1 is today's places, 2 the new ones). Batches already made keep the places their records name. The switch to the new places is refused while the working list is empty, while the working place's last write test did not pass, and while a batch, job or Voyager 2 batch made in the last minute carries no layout version.
+- **Cards and the finished list**: one card per place from the driver's readings (role, free space, reserve, the transects that still fit, the write test), green at 10 transects or more, amber under 10, red under 3, below the reserve, unreadable or after a failed write test. The finished list shows the fill order and marks the place now receiving closings; an unreadable first place pauses closings there and is never skipped. When the driver does not answer, the settings still show, with one line saying so.
 
 ### Review queue, Uploads and Timelines
 
@@ -158,6 +171,10 @@ Every save commits and, when the checkout has a remote, pushes to `laurenkolinge
 | POST /voyager-tools/api/v1runs/flush | {turn_id, initials, reason, requeue, resume, confirm} | the driver's flush answer (`flushed`, `requeued_as`, `reclaimed_bytes`, `rows_restored`, `resumed`) |
 | POST /voyager-tools/api/v1runs/move | {turn_id, to, initials} | `{order}`; `to` is `end`, `start` or a position among the pending turns |
 | POST /voyager-tools/api/v1runs/shelf | {shelf_root, initials, reason, confirm} | `{shelf_root, applies_to_turns}` |
+| GET /voyager-tools/api/stores | | `{settings, places, stores, estimates_gb, cards, reports, cards_error, finished, finished_line, settings_error, read_at}`; a settings file that does not read answers 200 with `settings_error` |
+| POST /voyager-tools/api/stores/place | {share, reserve_gb, role, initials, confirm} | `{place, share, root, role, position, line, reading}`; 404 no volume holds the share, 409 two volumes, a duplicate or a failed write test (nothing saved) |
+| POST /voyager-tools/api/stores/place/status | {place, status, initials, confirm} | `{place, status, line}`; `status` is `active` or `read_only` |
+| POST /voyager-tools/api/stores/switch | {layout_version, initials, confirm} | `{layout_version, changed, line}`; 409 when the working place has no passed write test or a record made in the last minute lacks its layout version |
 | GET, POST /voyager-tools/api/seasons | {season_key, camera_model, preprocessing, notes, initials} | the season table; the saved line |
 
 Every write needs `initials` (two to four letters, the registry's rule) and every destructive one `confirm: true`, which the page sends after its dialog. A refusal is one sentence under `error` with status 400, 404 or 409.
