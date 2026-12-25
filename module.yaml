@@ -46,6 +46,12 @@ ui:
 inputs: []
 outputs: []
 
+# No run parameters: the panel's forms write settings files and parameter
+# sets, each through its own route. No command line either: the desktop
+# imports the panel, so cli names no script and nothing is interactive.
+parameters: []
+cli: {}
+
 runtime:
   env:
     kind: "core"
