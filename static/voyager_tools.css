@@ -301,11 +301,12 @@
 .voyager-tools .vt-planned-group[hidden] { display: none; }
 /* The label and its "?" glyph as one inline run, so the glyph follows the
    last word of a wrapped label instead of the column's right edge. The run
-   keeps GLYPH_ROOM (24 px) free at its right and the glyph's right margin
-   takes it back, so the glyph always fits on the line of the last word and
-   is never left alone on a line of its own. */
-.voyager-tools .vt-dt-flow { display: block; min-width: 0; padding-right: 24px; }
-.voyager-tools .vt-dt-flow .tip { margin: -6px -24px -6px 0; }
+   keeps GLYPH_ROOM free at its right and the glyph's right margin takes it
+   back; GLYPH_ROOM is the glyph's whole width (28 px, .tip in
+   vicarius_workflow.css), so the glyph takes no room on the line and always
+   stays beside the last word, never alone on a line of its own. */
+.voyager-tools .vt-dt-flow { display: block; min-width: 0; padding-right: 28px; }
+.voyager-tools .vt-dt-flow .tip { margin: -6px -28px -6px 0; }
 .voyager-tools .vt-opt-row { display: inline-flex; align-items: center; gap: 2px; }
 .voyager-tools .opt.is-disabled { cursor: default; color: var(--text-dim, #b0a7ab); }
 .voyager-tools .opt.is-disabled input { cursor: default; }
