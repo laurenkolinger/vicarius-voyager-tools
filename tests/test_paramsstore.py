@@ -1118,7 +1118,12 @@ class Voyager2SchemaTests(_SchemaRules, unittest.TestCase):
         flat = ps.flatten(defaults)
         self.assertEqual(sorted(flat), sorted(self.keys))
         for path, value in flat.items():
-            self.assertEqual(self.keys[path]["default"], value, path)
+            schema_default = self.keys[path]["default"]
+            if isinstance(schema_default, str) and schema_default.startswith("~/"):
+                # A path under the home folder of the account that runs Voyager 2.
+                self.assertTrue(value.startswith("/") and value.endswith(schema_default[1:]), path)
+                continue
+            self.assertEqual(schema_default, value, path)
         self.assertEqual(ps.validate_values("voyager2", defaults), [])
 
 
