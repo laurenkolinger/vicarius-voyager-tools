@@ -130,9 +130,9 @@ class AssetVersion(unittest.TestCase):
     def test_the_asset_version_moved_past_the_one_shipped_before_the_review_pane_changed(self):
         text = (Path(__file__).resolve().parent.parent / "voyagertools" / "views.py").read_text()
         self.assertNotIn('ASSET_VERSION = "20261105a"', text)
-        version = re.search(r'^ASSET_VERSION = "([0-9]{8}[a-z])"', text, re.MULTILINE)
-        self.assertIsNotNone(version)
-        self.assertGreaterEqual(version.group(1), "20261114a")
+        stamp = re.search(r'^ASSET_VERSION = "(\d{8}[a-z])"$', text, re.MULTILINE)
+        self.assertIsNotNone(stamp)
+        self.assertGreaterEqual(stamp.group(1), "20261114a")
 
 
 if __name__ == "__main__":

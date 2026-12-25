@@ -23,6 +23,7 @@ Spec: /mnt/rip/vicarius_drive/docs/superpowers/specs/2026-09-03-voyager-program-
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import re
@@ -65,6 +66,11 @@ MAX_DEPTH = 8            # nesting levels a values mapping may have
 MAX_LEAVES = 2000        # leaves a values mapping may have
 MAX_VALUE_CHARS = 100_000  # characters one string value may have
 MAX_LIST_ITEMS = 1000    # elements one list-typed leaf may hold, checked before it is dumped
+# A line break, a tab or any other control character, YAML's own line
+# separators included: none fits on the one line a parameter value takes, and
+# Voyager 2 uses a program path as typed, so a stray character breaks the run.
+CONTROL_CHAR_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+ONE_LINE_PROBLEM = "holds a line break or another control character; a parameter value is one line of text"
 MAX_DESCRIPTION_CHARS = 2000
 MAX_FILE_BYTES = 16 * 1024 * 1024  # a parameter file larger than this is refused
 MAX_YAML_NODES = 200_000  # nodes a parsed file may expand to (alias bombs stop here)
@@ -74,7 +80,8 @@ GIT_TIMEOUT_S = 120
 
 SCHEMA_TYPES = ("integer", "number", "boolean", "string", "list")
 SCHEMA_ENTRY_FIELDS = ("path", "type", "default", "label", "tooltip", "section", "min", "max",
-                       "min_exclusive", "max_exclusive", "choices", "unit", "hidden", "form_field")
+                       "min_exclusive", "max_exclusive", "choices", "unit", "hidden", "form_field", "nonempty",
+                       "readonly")
 
 AST = timezone(timedelta(hours=-4))
 
@@ -364,12 +371,26 @@ def _type_ok(kind: str, value: Any) -> bool:
     return False
 
 
+def _blank(kind: str, value: Any) -> bool:
+    """Whether a value breaks the nonempty rule: a string with no character
+    other than white space, or a list with an item that is not such a string."""
+    if kind == "string":
+        return not value.strip()
+    if kind == "list":
+        return not all(isinstance(item, str) and item.strip() for item in value)
+    return False
+
+
 def check_value(entry: dict, value: Any) -> list[str]:
-    """Problems with one value against one schema entry (type, choices, range)."""
+    """Problems with one value against one schema entry (type, choices, range,
+    and the nonempty rule for strings and lists)."""
     path = entry.get("path", "?")
     kind = entry.get("type", "")
     if not _type_ok(kind, value):
         return [f"{path}: expected {kind}, got {type(value).__name__} {value!r}"]
+    if entry.get("nonempty") and _blank(kind, value):
+        noun = "every item must be text" if kind == "list" else "it must hold text"
+        return [f"{path}: {value!r} is blank; {noun}"]
     problems = []
     if "choices" in entry and value not in entry["choices"]:
         problems.append(f"{path}: {value!r} is not one of {entry['choices']}")
@@ -419,12 +440,16 @@ def _check_leaf(path: str, value: Any) -> list[str]:
     if isinstance(value, str):
         if len(value) > MAX_VALUE_CHARS:
             return [f"{path}: string longer than {MAX_VALUE_CHARS} characters"]
+        if CONTROL_CHAR_RE.search(value):
+            return [f"{path} {ONE_LINE_PROBLEM}"]
         return []
     if isinstance(value, dict):
         return []  # an empty mapping is a leaf
     if isinstance(value, list):
         if len(value) > MAX_LIST_ITEMS:
             return [f"{path}: list holds more than {MAX_LIST_ITEMS} items"]
+        if any(isinstance(item, str) and CONTROL_CHAR_RE.search(item) for item in value):
+            return [f"{path} {ONE_LINE_PROBLEM}"]
         try:
             dumped = yaml.safe_dump(value)
         except yaml.YAMLError:
@@ -458,21 +483,27 @@ def validate_values(phase: str, values: Any) -> list[str]:
 # --- text rendering --------------------------------------------------------
 
 
-def _scalar_text(value: Any, old_text: str) -> str:
-    """YAML text for one scalar, keeping double quotes when the old value had them."""
+def _scalar_text(value: Any, old_text: str) -> Optional[str]:
+    """YAML text for one scalar on one line, keeping double quotes when the
+    old value had them; None when YAML needs more than one line for it."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, str) and old_text.strip().startswith('"') and '"' not in value and "\\" not in value \
-            and "\n" not in value:
+    if isinstance(value, str) and CONTROL_CHAR_RE.search(value):
+        return None
+    if isinstance(value, str) and old_text.strip().startswith('"') and '"' not in value and "\\" not in value:
         return f'"{value}"'
     dumped = yaml.safe_dump(value, default_flow_style=True, allow_unicode=True, width=10_000)
-    return dumped.splitlines()[0].removesuffix(" ...").strip()
+    lines = [line for line in dumped.split("\n") if line.strip() not in ("", "...")]
+    if len(lines) != 1:
+        return None
+    return lines[0].removesuffix(" ...").strip()
 
 
 def _patch_scalars(body: str, changes: dict[str, Any]) -> Optional[str]:
     """Rewrite the value of each changed scalar key in place, keeping the
     line's indentation and trailing comment. Returns None when any changed
-    key is not a plain 'key: value' line (a list, a mapping, or absent)."""
+    key is not a plain 'key: value' line (a list, a mapping, or absent) or
+    its new value does not fit on one line."""
     lines = body.splitlines(keepends=True)
     stack: list[tuple[int, str]] = []
     remaining = dict(changes)
@@ -494,6 +525,8 @@ def _patch_scalars(body: str, changes: dict[str, Any]) -> Optional[str]:
         if isinstance(new_value, (dict, list)) or new_value is None:
             return None
         text = _scalar_text(new_value, parsed.group("value"))
+        if text is None:
+            return None
         lines[index] = f"{match.group('indent')}{match.group('key')}:{parsed.group('lead') or ' '}{text}" \
             f"{parsed.group('comment') or ''}\n"
     return "".join(lines) if not remaining else None
@@ -573,6 +606,7 @@ class ParamsStore:
         self.now = now or now_iso
         self.lock_wait_s = float(lock_wait_s)
         self._pending: list[str] = []
+        self._journal: Optional[list[tuple[Path, Optional[bytes], list[Path]]]] = None
 
     # -- paths and refs --
 
@@ -747,19 +781,79 @@ class ParamsStore:
         return values
 
     def _write_atomic(self, path: Path, text: str) -> None:
-        """Write text to path through a temporary file in the same folder."""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        handle = None
+        """Write text to path through a temporary file in the same folder.
+
+        Inside _undo_on_failure the old bytes of path (or its absence) and
+        every folder this write makes are journalled first, so a failed save
+        can put them back; a failed write removes its temporary file.
+        """
+        self._journal_before_write(path)
+        tmp_name = None
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)
             handle, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
             with os.fdopen(handle, "w", encoding="utf-8") as fh:
-                handle = None
                 fh.write(text)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp_name, path)
         except OSError as exc:
+            if tmp_name is not None:
+                Path(tmp_name).unlink(missing_ok=True)
             raise OSError(f"cannot write {path}: {exc}") from exc
+
+    def _journal_before_write(self, path: Path) -> None:
+        """Remember what path held, and which of its folders are missing, before the first write in a save."""
+        journal = self._journal
+        if journal is None or any(entry[0] == path for entry in journal):
+            return
+        missing = []
+        for folder in [path.parent, *path.parent.parents]:
+            if folder.exists() or folder == self.root:
+                break
+            missing.append(folder)
+        try:
+            old = path.read_bytes() if path.exists() else None
+        except OSError as exc:
+            raise OSError(f"cannot read {path} before replacing it: {exc}") from exc
+        journal.append((path, old, missing))
+
+    @contextlib.contextmanager
+    def _undo_on_failure(self):
+        """Run one save so that any exception puts every file and folder it wrote back as it was.
+
+        The pending list returns to what it held before the save, so the
+        next commit stages nothing this save wrote. When the undo itself
+        fails the error names the checkout to repair by hand.
+        """
+        journal: list[tuple[Path, Optional[bytes], list[Path]]] = []
+        pending_before = list(self._pending)
+        self._journal = journal
+        try:
+            yield
+        except BaseException as exc:
+            self._journal = None
+            self._pending = pending_before
+            try:
+                self._restore(journal)
+            except OSError as undo_exc:
+                raise OSError(f"{exc}; putting the parameter files back also failed ({undo_exc}); "
+                              f"check {self.root} by hand") from exc
+            raise
+        finally:
+            self._journal = None
+
+    @staticmethod
+    def _restore(journal: list[tuple[Path, Optional[bytes], list[Path]]]) -> None:
+        """Put back each journalled file in reverse order and remove the folders a save made."""
+        for path, old, missing in reversed(journal):
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(old)
+            for folder in missing:
+                if folder.exists() and not any(folder.iterdir()):
+                    folder.rmdir()
 
     def _locked(self, phase: str):
         """Context manager holding an exclusive flock on <root>/.store.lock
@@ -795,10 +889,23 @@ class ParamsStore:
 
     def _write_params(self, phase: str, rel_path: str, base: ParamsFile, values: dict,
                       header: dict[str, str]) -> None:
-        """Render and write one parameter file, recording it as pending."""
+        """Render one parameter file, prove it parses back to values, then
+        write it and record it as pending. A rendered text that does not
+        parse, or reads back different, raises ValueError before any write."""
         text = render_file(base.text, base.values, values, header)
+        where = f"{phase}/{rel_path}"
+        try:
+            parsed = load_yaml_mapping(text, where)
+        except ValueError as exc:
+            raise ValueError(f"the {where} file would not parse, so nothing was written: {exc}") from exc
+        wanted, got = flatten(values), flatten(parsed)
+        drifted = sorted(path for path in set(wanted) | set(got)
+                         if path not in wanted or path not in got or not _same_value(wanted[path], got[path]))
+        if drifted:
+            raise ValueError(f"the {where} file would read back different at {', '.join(drifted[:5])}, "
+                             f"so nothing was written")
         self._write_atomic(self.phase_dir(phase) / rel_path, text)
-        self._record(f"{phase}/{rel_path}")
+        self._record(where)
 
     def _record(self, rel_path: str) -> None:
         """Remember a written checkout-relative path for the next commit."""
@@ -810,12 +917,13 @@ class ParamsStore:
 
         MINOR bump when only values changed against the current default,
         MAJOR when a key was added, removed or renamed; a set identical to
-        the default is refused with ValueError.
+        the default is refused with ValueError. A save that fails after its
+        first write puts the checkout back as it was.
         """
         _check_actor(actor)
         _check_text("description", description)
         self._validated(phase, values)
-        with self._locked(phase):
+        with self._locked(phase), self._undo_on_failure():
             base = self.load(phase, "default")
             level = classify_change(flatten(base.values), flatten(values))
             if level is None:
@@ -827,7 +935,7 @@ class ParamsStore:
             self._write_params(phase, rel_path, base, values, header)
             self._write_atomic(self.phase_dir(phase) / DEFAULT_FILE, version + "\n")
             self._record(f"{phase}/{DEFAULT_FILE}")
-        return self.load(phase, version)
+            return self.load(phase, version)
 
     def save_branch(self, phase: str, base_ref: str, slug: str, description: str, why: str,
                     values: dict, actor: str) -> ParamsFile:
@@ -846,7 +954,7 @@ class ParamsStore:
         if not SLUG_RE.fullmatch(slug):
             raise ValueError(f"branch slug must be lowercase letters, digits, _ or -, 1 to 40 chars, starting with a letter or digit, not {slug!r}")
         self._validated(phase, values)
-        with self._locked(phase):
+        with self._locked(phase), self._undo_on_failure():
             base = self.load(phase, base_ref)
             existing = self._branch_versions(self.phase_dir(phase), slug)
             if existing:
@@ -862,7 +970,7 @@ class ParamsStore:
                       "saved_at": self.now(), "saved_by": actor}
             rel_path = f"{BRANCHES_DIR}/{slug}/{version}{YAML_SUFFIX}"
             self._write_params(phase, rel_path, base, values, header)
-        return self.load(phase, f"{BRANCHES_DIR}/{slug}/{version}")
+            return self.load(phase, f"{BRANCHES_DIR}/{slug}/{version}")
 
     def save_custom(self, phase: str, run_id: str, values: dict, actor: str, base_ref: Optional[str] = None,
                     description: str = "", overwrite: bool = False) -> ParamsFile:
@@ -879,7 +987,7 @@ class ParamsStore:
         if not RUN_ID_RE.fullmatch(run_id):
             raise ValueError(f"run_id must be letters, digits, _ . + or -, 1 to 120 chars, starting with a letter or digit, not {run_id!r}")
         self._validated(phase, values)
-        with self._locked(phase):
+        with self._locked(phase), self._undo_on_failure():
             base = self.load(phase, base_ref if base_ref is not None else "default")
             rel_path = f"{CUSTOM_DIR}/{run_id}{YAML_SUFFIX}"
             target = self.phase_dir(phase) / rel_path
@@ -889,7 +997,7 @@ class ParamsStore:
                       "run_id": run_id, "base_ref": base.ref, "description": description,
                       "saved_at": self.now(), "saved_by": actor}
             self._write_params(phase, rel_path, base, values, header)
-        loaded = self.load(phase, f"{CUSTOM_DIR}/{run_id}")
+            loaded = self.load(phase, f"{CUSTOM_DIR}/{run_id}")
         loaded.version = base.version
         return loaded
 

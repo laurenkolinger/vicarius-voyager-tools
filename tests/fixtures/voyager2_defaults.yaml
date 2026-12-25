@@ -1,0 +1,62 @@
+# A copy of the values in module 3D_phase2's config/voyager2_defaults.yaml at its
+# commit 01bf0db, comments left out: the parameters Voyager 2 reads, each with its
+# default. A path under the home folder of the account that runs Voyager 2 is
+# written from ~/ on, the same form params_schema_voyager2.yaml uses. Read by
+# tests/test_voyager2_schema_sync.py, which keeps the panel's schema equal to it and,
+# when the 3D_phase2 clone is present, keeps it equal to the module's own file.
+voyager2:
+  min_free_disk_gb: 200
+  output_estimate_gb_per_timepoint: 20
+  working_estimate_gb_per_timepoint: 300
+  compute:
+    gpu_mask: 3
+    min_available_gb: 40
+  dem:
+    source: model
+    resolution_mm: 0
+  orthomosaic:
+    resolution_mm: 0
+    surface: model
+    blending_mode: MosaicBlending
+    fill_holes: true
+    ghosting_filter: false
+    cull_faces: false
+    refine_seamlines: false
+  model_export:
+    texture_format: TIFF
+    save_texture: true
+    save_uv: true
+    save_normals: true
+    save_colors: false
+  colour_correction:
+    enabled: true
+    interpreter: ~/anaconda3/envs/vicarius-vanguard/bin/python
+    threads: 8
+    timeout_s: 21600
+  report:
+    enabled: true
+  preview:
+    max_side_px: 2048
+  flyover:
+    enabled: false
+    interpreter: ~/anaconda3/envs/vicarius-tagfab/bin/python
+    blender: /snap/bin/blender
+    timeout_s: 10800
+  sketchfab:
+    enabled: false
+    max_faces: 1000000
+    texture_size_px: 8192
+    max_upload_mb: 200
+    is_private: false
+    is_draft: false
+    keyring_entry: sketchfab_token
+    reencode_interpreter: ~/anaconda3/envs/vicarius-tagfab/bin/python
+    tags:
+    - TCRMP
+    - coral reef
+    - 3D model
+    description_template: The Territorial Coral Reef Monitoring Program (TCRMP), US Virgin Islands, filmed transect {transect} at {site}[ on {date_filmed}] during its {season} survey.[ The model is about {length_m} m long and {width_m} m wide[ ({area_m2} m² of reef surface)][, with a scale error of {scale_error_mm} mm ({scale_error_pct}% of scale-bar length)].] This web version has {faces} faces and one {texture_px} px texture. See https://vitcrmp.org and https://vicarlab.org for more.
+  psx:
+    save: true
+    keep_ortho_and_dem: false
+    upload_cap_gb: 50
