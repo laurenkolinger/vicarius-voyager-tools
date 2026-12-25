@@ -46,10 +46,10 @@ LAYOUT_WIDTHS = range(90, 260)
 LINE_SLACK_PX = 1
 
 CLEAN_GLYPH = ("VICARIUS lists each Voyager 1 processing folder left in the old stage folder "
-               "(defaults.workbench_root in the driver's config/nas.yaml) and offers it for deletion only when its "
-               "registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name "
-               "and size. Each Voyager 1 folder of a batch on the new places is compared with its working copy "
-               "instead. The scan never reads the edit benches, the VIGIL stage or the transfer ledger.")
+               "(defaults.workbench_root in the driver's config/nas.yaml) and offers it for deletion only when the "
+               "Shelf copy its registry rows name, or for a batch on the new places its working copy, matches it file "
+               "for file by name and size. The scan never reads the edit benches, the VIGIL stage or the transfer "
+               "ledger.")
 STORES_TAB = ("Show the shared folders that hold working copies, finished seasons and products, their room, add a "
               "place, and switch new batches to the new places. VICARIUS takes the server folders of every batch on "
               "the new places from these stores, never from the Shelf folder of Driver settings.")

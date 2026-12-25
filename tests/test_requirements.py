@@ -28,8 +28,10 @@ REQUIREMENTS = CLONE / "requirements.txt"
 SOURCE_GLOBS = ("voyagertools/*.py", "standalone_app.py", "scripts/*.py", "tests/*.py")
 # Libraries of the VICARIUS platform tree (the TCRMP 3D registry tools and the
 # manual edit clone), put on sys.path at run time, and Metashape's own module,
-# which exists only inside `metashape -r` (scripts/rewind_chunk.py).
-PLATFORM_LIBRARIES = {"registry", "layout3d", "naming3d", "scale_backfill", "manualedit", "Metashape"}
+# which exists only inside `metashape -r` (scripts/rewind_chunk.py); fixture_places is the 3D
+# library's own test fixture (vicarius/_METADATA/3d/tests/fixture_places.py), read by tests/places_fixture.py.
+PLATFORM_LIBRARIES = {"registry", "layout3d", "naming3d", "scale_backfill", "manualedit", "Metashape",
+                      "fixture_places"}
 # The import name of each third-party package and the name pip installs it by.
 DISTRIBUTIONS = {"yaml": "PyYAML", "flask": "Flask"}
 PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>\d+(\.\d+)*)$")
