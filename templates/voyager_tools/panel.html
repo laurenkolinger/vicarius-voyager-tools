@@ -58,12 +58,12 @@
       <button type="button" class="vt-tab" role="tab" data-vt-tab="shelf" aria-controls="vt-shelf" aria-selected="false" title="Show whether the upload of an edited build on the Shelf archives or overwrites its Shelf copy, and change it.">Shelf copy</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="manual" aria-controls="vt-manual" aria-selected="false" title="Show every unfinished manual edit project and cancel one that went wrong.">Clean manual edit run</button>
       <p class="vt-nav-group" role="presentation">Voyager</p>
-      <button type="button" class="vt-tab" role="tab" data-vt-tab="runs" aria-controls="vt-runs" aria-selected="false" title="Show the switch in front of real Voyager 1 batches and the default for deleting a finished transect from this machine, and change them.">Voyager run settings</button>
+      <button type="button" class="vt-tab" role="tab" data-vt-tab="runs" aria-controls="vt-runs" aria-selected="false" title="Show the Voyager 1 and Voyager 2 run switches, the defaults for deleting each finished transect's local copy and the Voyager 2 space estimates, and change them.">Voyager run settings</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="v1runs" aria-controls="vt-v1runs" aria-selected="false" title="Show the Voyager 1 batch and its transects, flush one that hung or was cut off, reorder the queue, and change the Shelf folder of a batch on the old places.">Voyager 1 batch</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="params" aria-controls="vt-params" aria-selected="false" title="Show every parameter version and branch in voyagerparams, edit the values, and save a branch or a new default.">Parameter defaults</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="rewind" aria-controls="vt-rewind" aria-selected="false" title="Show the rewind: take one timepoint back to before step 1 or before step 0, or a transect back to before Voyager 2, after a dry run lists what would change.">Rewind</button>
       <button type="button" class="vt-tab" role="tab" data-vt-tab="spot" aria-controls="vt-spot" aria-selected="false" title="Show the spot redo: rewind one timepoint to before step 1 for another Voyager 1 run, or mark a transect for another Voyager 2 run.">Spot redo</button>
-      <button type="button" class="vt-tab" role="tab" data-vt-tab="workbench" aria-controls="vt-workbench" aria-selected="false" title="Show every copy left in the old stage folders on the rip drive with its Shelf check, and delete the copies that may go.">Clean old stage folders</button>
+      <button type="button" class="vt-tab" role="tab" data-vt-tab="workbench" aria-controls="vt-workbench" aria-selected="false" title="Show every copy left in the old stage folders with its Shelf check, and delete the copies that may go.">Clean old stage folders</button>
       {# Panes found by file name (voyagertools/*_pane.py, views.discover_panes), in name order #}
       {% for pane in panes or [] %}
       <button type="button" class="vt-tab" role="tab" data-vt-tab="{{ pane.key }}" aria-controls="vt-{{ pane.key }}" aria-selected="false" title="{{ pane.tip }}">{{ pane.title }}</button>
@@ -179,12 +179,12 @@
       <section class="vt-pane" id="vt-workbench" role="tabpanel" data-vt-pane="workbench" aria-labelledby="vt-workbench-h" hidden>
         <div class="pane-head">
           <h2 id="vt-workbench-h">Clean old stage folders</h2>
-          <button type="button" class="tip" aria-label="About the old stage folders" title="VICARIUS lists the Voyager 1 processing folders left in the old stage folder on the rip drive (defaults.workbench_root in the driver's config/nas.yaml) and offers one for deletion when its registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name and size. A batch on the new places works under /mnt/tear/3d/processing on the tear drive, which this scan never reads. VICARIUS never scans or deletes inside the edit benches, the VIGIL stage or the transfer ledger, which nas.yaml and the manual edit settings name."><span>i</span></button>
+          <button type="button" class="tip" aria-label="About the old stage folders" title="VICARIUS lists each Voyager 1 processing folder left in the old stage folder (defaults.workbench_root in the driver's config/nas.yaml) and offers it for deletion only when its registry rows place the transect on the Shelf and the Shelf copy matches it file for file by name and size. The scan never reads the local folders of batches on the new places, which the Stores pane names, nor the edit benches, the VIGIL stage or the transfer ledger."><span>i</span></button>
         </div>
         <p class="count vt-line" data-vt="wb-roots"></p>
         <p class="count vt-line" data-vt="wb-excluded"></p>
         <div class="actions vt-actions-top">
-          <button type="button" class="btn btn-primary" data-vt="wb-scan" title="Scan the old stage folders on the rip drive for processing folders and compare each to its Shelf copy over ssh. VICARIUS lists every difference and offers Delete only when the two copies match.">Scan old stage folders</button>
+          <button type="button" class="btn btn-primary" data-vt="wb-scan" title="Scan the old stage folders for processing folders and compare each to its Shelf copy on the server. VICARIUS lists every difference and offers Delete only when the two copies match.">Scan old stage folders</button>
         </div>
         <ul class="rows" data-vt="wb-body"></ul>
         <ul class="vt-problems" data-vt="wb-problems"></ul>
@@ -215,7 +215,7 @@
       <section class="vt-pane" id="vt-rewind" role="tabpanel" data-vt-pane="rewind" aria-labelledby="vt-rewind-h" hidden>
         <div class="pane-head">
           <h2 id="vt-rewind-h">Rewind</h2>
-          <button type="button" class="tip" aria-label="About rewinds" title="A rewind takes one timepoint back to before step 1 (the Metashape reconstruction) or before step 0 (the frame extraction): its report and frames move into the processing folder's _rewind/&lt;stamp&gt;/ folder, its chunk leaves the shared project through Metashape, its status.csv cells clear and its registry cells reset with one event each. VICARIUS refuses while the row is processing, while its manual edit is under way (editing, review or upload), while its folder is on the server, or while the row sits in an unfinished manual edit project. The Before Voyager 2 target acts on the whole transect: VICARIUS renames its Shelf output folder with _voy2_archive_ and a stamp, deletes nothing, and clears the step 2 cells and Voyager 2 facts of every timepoint that carries a result."><span>i</span></button>
+          <button type="button" class="tip" aria-label="About rewinds" title="A rewind takes one timepoint back to before step 1 (the Metashape reconstruction) or step 0 (the frame extraction), moving its report and frames into the processing folder's _rewind/&lt;stamp&gt;/ folder, taking its chunk out of the shared project and resetting its status.csv and registry cells with one event each; VICARIUS refuses while the row is processing, under manual edit, in an unfinished manual edit project, or while its folder is on the server. The Before Voyager 2 target acts on the whole transect: VICARIUS renames its Shelf output folder with _voy2_archive_ and a stamp, deletes nothing, and clears the step 2 cells and Voyager 2 facts of every timepoint with a result."><span>i</span></button>
         </div>
         <dl class="choices">
           <div>

@@ -950,12 +950,13 @@ def api_scale_backfill_apply():
 @voyager_tools_bp.route("/api/workbench", methods=["GET"])
 @guarded
 def api_workbench():
-    """Every processing folder under the Workbench roots with its Shelf comparison."""
+    """Every processing folder under the old stage folders (the Workbench roots) with its Shelf comparison."""
     registry = deps.registry()
     roots = deps.workbench_roots()
     if not roots:
         return jsonify({"roots": [], "folders": [], "excluded": [], "voyager2_stage": None,
-                        "problems": ["No Workbench root is configured in the Carousel's nas.yaml."]})
+                        "problems": ["No old stage folder is configured in the driver's config/nas.yaml "
+                                     "(defaults.workbench_root)."]})
     layout = deps.stage_layout()
     rows = registry.load()
     result = clean_workbench.plan(roots, rows, deps.local_snapshot, deps.remote_snapshot, registry.run_is_live,

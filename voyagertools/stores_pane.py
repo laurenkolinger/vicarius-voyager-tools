@@ -52,7 +52,7 @@ PANE = {
     "script": "vt_stores.js",
     "tip": ("Show the shared folders that hold working copies, finished seasons and products, their room, "
             "add a place, and switch new batches to the new places. VICARIUS takes the server folders of every "
-            "new batch from here, never from the Shelf folder of Driver settings."),
+            "batch on the new places from these stores, never from the Shelf folder of Driver settings."),
 }
 URL_STATE = "/api/stores"
 URL_PLACE = "/api/stores/place"

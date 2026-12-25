@@ -180,9 +180,9 @@ class D5CleanScanNamesTheDriver(unittest.TestCase):
 
     def test_the_problem_line(self):
         source = (CLONE / "voyagertools" / "views.py").read_text(encoding="utf-8")
-        self.assertIn(json.dumps(NO_STAGE), source)
-        self.assertNotIn("Carousel's nas.yaml", source)
-        self.assertNotIn("No Workbench root is configured", source)
+        joined = re.sub(r'"\s+"', "", source)   # adjacent string literals read as one
+        self.assertIn(json.dumps(NO_STAGE), joined)
+        self.assertNotIn("No Workbench root is configured in the Carousel's nas.yaml.", joined)
 
 
 class TrimmedTooltips(unittest.TestCase):

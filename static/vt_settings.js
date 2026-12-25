@@ -68,15 +68,6 @@
 
   /* ---- pure helpers (exported to node) ------------------------------------ */
 
-  // shelfGlyphTip(root): the Shelf copy heading tooltip, saying where the Shelf is (the
-  // folder the desktop reports as payload.shelf_root, when it is a string) and who may
-  // write there; the line under the heading says which builds follow the setting.
-  function shelfGlyphTip(root) {
-    var folder = typeof root === "string" ? root.trim() : "";
-    return "The Shelf is the server folder " + (folder ? folder + " " : "") + "where builds made before the " +
-      "new places sit; the account driver_svc may rename and write inside it.";
-  }
-
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -300,8 +291,7 @@
   var helpers = {
     fieldsHtml: fieldsHtml, parseValue: parseValue, changedKeys: changedKeys, reasonReady: reasonReady,
     cleanInitials: cleanInitials, historyCsv: historyCsv, valueWords: valueWords, valueClass: valueClass,
-    shortProcess: shortProcess, metaLine: metaLine, driftLines: driftLines, formatValue: formatValue,
-    shelfGlyphTip: shelfGlyphTip
+    shortProcess: shortProcess, metaLine: metaLine, driftLines: driftLines, formatValue: formatValue
   };
   if (typeof module === "object" && module && module.exports) module.exports = helpers;
   if (typeof window === "undefined") return;
@@ -522,7 +512,8 @@
     },
     extra: function (ctx, payload) {
       var glyph = ctx.q("shelf-glyph");
-      if (glyph) glyph.setAttribute("title", shelfGlyphTip(payload.shelf_root));
+      var field = (payload.fields || [])[0];
+      if (glyph && field && field.tip) glyph.setAttribute("title", field.tip);
     },
     danger: function (after) { return after.archive_shelf_copy === false; },
     consequences: function (changed, before, after, payload) {

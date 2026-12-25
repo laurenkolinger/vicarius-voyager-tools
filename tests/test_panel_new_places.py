@@ -63,7 +63,7 @@ class PanelTabs(unittest.TestCase):
 
     def test_the_clean_tab_names_the_old_stage_folders(self):
         self.assertIn(">Clean old stage folders</button>", self.page)
-        self.assertIn('title="Show every copy left in the old stage folders on the rip drive with its Shelf check, '
+        self.assertIn('title="Show every copy left in the old stage folders with its Shelf check, '
                       'and delete the copies that may go."', self.page)
         self.assertNotIn(">Clean workbench<", self.page)
 
@@ -76,8 +76,8 @@ class PanelTabs(unittest.TestCase):
                       "and change it.", self.page)
 
     def test_the_run_settings_and_batch_tabs_drop_the_workbench(self):
-        self.assertIn("Show the switch in front of real Voyager 1 batches and the default for deleting a finished "
-                      "transect from this machine, and change them.", self.page)
+        self.assertIn("Show the Voyager 1 and Voyager 2 run switches, the defaults for deleting each finished "
+                      "transect's local copy and the Voyager 2 space estimates, and change them.", self.page)
         self.assertIn("reorder the queue, and change the Shelf folder of a batch on the old places.", self.page)
 
     def test_no_tab_title_names_the_workbench(self):
@@ -96,8 +96,8 @@ class CleanPane(unittest.TestCase):
 
     def test_the_heading_glyph_and_button_name_the_old_stage_folders(self):
         self.assertIn('<h2 id="vt-workbench-h">Clean old stage folders</h2>', self.page)
-        self.assertIn("A batch on the new places works under /mnt/tear/3d/processing on the tear drive, which this "
-                      "scan never reads.", self.page)
+        self.assertIn("The scan never reads the local folders of batches on the new places, which the Stores pane "
+                      "names,", self.page)
         self.assertIn(">Scan old stage folders</button>", self.page)
         self.assertNotIn("Scan the Workbench", self.page)
         self.assertNotIn("The Workbench is the local folder", self.page)
@@ -136,7 +136,7 @@ class ShelfCopyPane(unittest.TestCase):
 
     def test_the_glyph_says_what_the_setting_still_governs(self):
         page = text(TEMPLATES / "panes_settings.html")
-        self.assertIn("The Shelf is the server folder where builds made before the new places sit; the account "
+        self.assertIn("The Shelf is the server folder where builds made on the old places sit; the account "
                       "driver_svc may rename and write inside it.", page)
         self.assertNotIn("The Shelf is the NAS folder where finished reconstructions wait.", page)
 
@@ -149,20 +149,6 @@ class ShelfCopyPane(unittest.TestCase):
         page = text(TEMPLATES / "panes_settings.html")
         self.assertIn("the defaults for deleting a finished transect from this machine pre-tick one box", page)
         self.assertNotIn("Workbench removal defaults", page)
-
-    @unittest.skipUnless(NODE, "node is not installed on this box")
-    def test_the_glyph_tip_names_the_shelf_folder(self):
-        tip = node(STATIC / "vt_settings.js", "return h.shelfGlyphTip('/volume5/Archive10_20TB/driver_deposits');")
-        self.assertEqual(tip, "The Shelf is the server folder /volume5/Archive10_20TB/driver_deposits where builds "
-                              "made before the new places sit; the account driver_svc may rename and write inside it.")
-
-    @unittest.skipUnless(NODE, "node is not installed on this box")
-    def test_the_glyph_tip_without_a_folder_and_with_garbage(self):
-        bare = node(STATIC / "vt_settings.js", "return [h.shelfGlyphTip(''), h.shelfGlyphTip(null), "
-                                                "h.shelfGlyphTip({a: 1})];")
-        expected = ("The Shelf is the server folder where builds made before the new places sit; the account "
-                    "driver_svc may rename and write inside it.")
-        self.assertEqual(bare, [expected, expected, expected])
 
     def test_the_field_tip_names_a_build_on_the_shelf(self):
         script = (STATIC / "vt_settings.js").read_text(encoding="utf-8")
@@ -177,7 +163,8 @@ class BatchPane(unittest.TestCase):
         page = text(TEMPLATES / "panes_v1runs.html")
         self.assertIn("returns its videos to the Archive and deletes its folder on this machine", page)
         self.assertIn("Shelf folder of this older batch", page)
-        self.assertIn("a batch on the new places deposits into the working store the Stores pane names", page)
+        self.assertIn("The Shelf is the server folder this batch, started on the old places, deposits each "
+                      "finished transect into.", page)
         self.assertNotIn("Workbench", page)
 
     def test_the_script_flush_lines_name_this_machine(self):
@@ -390,9 +377,9 @@ class StoresPane(unittest.TestCase):
             self.assertNotIn("today's places", body, path.name)
         self.assertIn('"New batches use the old places."', (STATIC / "vt_stores.js").read_text(encoding="utf-8"))
 
-    def test_the_tab_says_new_batches_take_their_server_folders_here(self):
-        self.assertIn("VICARIUS takes the server folders of every new batch from here, never from the Shelf folder "
-                      "of Driver settings.", stores_pane.PANE["tip"])
+    def test_the_tab_says_batches_on_the_new_places_take_their_server_folders_here(self):
+        self.assertIn("VICARIUS takes the server folders of every batch on the new places from these stores, never "
+                      "from the Shelf folder of Driver settings.", stores_pane.PANE["tip"])
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ A pane that edits one settings file through the desktop's write path for it (`/a
 `/mnt/rip/vicarius_drive/vicarius/_METADATA/settings_history.csv`, one line per changed setting: when, who, which store and key, the old and new value as JSON text, and the reason. Written only by the desktop, never rewritten.
 
 **Upload set**:
-The manual edit module's list of transects, possibly from several manual edit projects, uploaded to the server one after another (each over its working copy in the working store, or to the Shelf for a build made before the new places) under one progress record (`UP-<YYYYMMDD>-<HHMMSS>-<initials>`). The Uploads pane starts one from the transects marked for re-upload and reopens any set of the last 7 days in the editor's own progress window; a set keeps running after admin mode ends, anyone may watch it and only an admin may stop it.
+The manual edit module's list of transects, possibly from several manual edit projects, uploaded to the server one after another (each over its working copy in the working store, or to the Shelf for a build made on the old places) under one progress record (`UP-<YYYYMMDD>-<HHMMSS>-<initials>`). The Uploads pane starts one from the transects marked for re-upload and reopens any set of the last 7 days in the editor's own progress window; a set keeps running after admin mode ends, anyone may watch it and only an admin may stop it.
 _Avoid_: batch (a batch is a driver's group of Voyager turns), upload job
 
 **Timeline**:
