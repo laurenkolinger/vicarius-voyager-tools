@@ -320,8 +320,10 @@ def rows_on_new_places(rows, is_new_store: Callable | None, columns=("processing
             location = str(row.get(column) or "").strip()
             found = is_new_store(location) if location else None
             if found:
-                store = getattr(found, "store", None) or "a"
                 ids = ", ".join(str(r.get("readable_id") or "") for r in rows) or "this transect"
+                store = store_name(found)
+                if store is None:
+                    return UNSAFE_ROW.format(ids=ids, location=location)
                 return NEW_STORE_ROW.format(ids=ids, store=store, location=location)
     return ""
 
@@ -490,10 +492,48 @@ WHY_NO_PLACES = ("The 3D places settings could not be read ({reason}); VICARIUS 
                  "the new places until they can.")
 NEW_STORE_ROW = ("The registry places {ids} in the {store} store of the new places ({location}), so this old "
                  "folder is not its copy; look at it by hand before removing anything.")
+UNSAFE_ROW = ("The registry location of {ids} reads {location}, which cannot be read safely as a folder, so this "
+              "old folder is not taken as its copy; look at it by hand before removing anything.")
+# D1: what proves a local build on the new places may go (driver/state.py and driver/phase1_deposit.py).
+TURN_DONE = "done"                     # the one status of a Voyager 1 turn that finished its deposit
+# Batch statuses under which no engine works the batch; "running", "idle" and anything else are not proven.
+SETTLED_BATCH_STATUSES = ("done", "paused", "stopped", "error", "scrapped")
+TURN_RUNNING = "running"
+# The note the driver writes on the working copy line it makes (phase1_deposit.record_working_copy).
+DEPOSIT_NOTE = "deposited by batch {batch_id} turn {turn_id}"
+NOTE_CLAUSE_SEPARATOR = "; "           # registry.retire_copy adds later notes after this
+STATUS_UNREADABLE = "cannot be read, left alone"
+UNREADABLE_RECORD = "The record of {batch_id} cannot be read ({reason}); its folders are left alone."
 
 
 class NewPlacesRefused(ValueError):
     """A folder of a build on the new places is not provably the build's own; the message names both folders."""
+
+
+class BatchUnreadable(NewPlacesRefused):
+    """A batch record whose own values cannot be read (its id's time, its initials, its layout); its folders stay."""
+
+
+class NoWorkingCopy(NewPlacesRefused):
+    """The copies index gives no working copy line this turn wrote and its check matched."""
+
+
+class UnsafeLocation:
+    """What store_path_test answers for a location the path library refuses as unsafe text: inside no named store."""
+
+    store = None
+
+    def __bool__(self) -> bool:
+        return True
+
+
+UNSAFE_LOCATION = UnsafeLocation()
+
+
+def store_name(found) -> str | None:
+    """The store name of a store_path_test answer, or None for a location that cannot be read safely."""
+    name = getattr(found, "store", None)
+    return name if isinstance(name, str) and name.strip() else None
 
 
 def layout_of(record) -> int:
@@ -506,8 +546,8 @@ def layout_of(record) -> int:
     if value is None:
         return LAYOUT_OLD_PLACES
     if isinstance(value, bool) or value not in (LAYOUT_OLD_PLACES, LAYOUT_NEW_PLACES):
-        raise NewPlacesRefused(f"The record {record.get('batch_id') or record.get('job_id') or '?'} names "
-                               f"layout_version {value!r}; VICARIUS reads 1 (the old places) or 2 (the new places).")
+        raise BatchUnreadable(f"The record {record.get('batch_id') or record.get('job_id') or '?'} names "
+                              f"layout_version {value!r}; VICARIUS reads 1 (the old places) or 2 (the new places).")
     return value
 
 
@@ -519,8 +559,9 @@ def places_error_sentence(reason) -> str:
 def store_path_test(layout, settings) -> Callable[[str], object]:
     """A test `location -> StorePath or None` over the places settings (None: outside every store tree).
 
-    A location the path library refuses as unsafe text reads as inside a
-    store, so no old-place cleaner takes it for a Shelf copy.
+    A location the path library refuses as unsafe text answers UNSAFE_LOCATION,
+    which is true, so no old-place cleaner takes it for a Shelf copy, and which
+    names no store, so its sentence names the cell instead (store_name).
     """
     def test(location):
         text = str(location or "").strip()
@@ -529,7 +570,7 @@ def store_path_test(layout, settings) -> Callable[[str], object]:
         try:
             return layout.parse_store_path(settings, text)
         except (layout.LayoutError, TypeError, ValueError):
-            return True
+            return UNSAFE_LOCATION
     return test
 
 
@@ -559,10 +600,11 @@ def _local_root(settings, name: str) -> str | None:
     return None
 
 
-def driver_tokens(batch: Mapping) -> tuple[list, list]:
-    """(pairs, tokens) from the turns' select.ids, as the driver reads its turn specs to name a batch folder."""
+def driver_tokens(batch: Mapping, upto: int | None = None) -> tuple[list, list]:
+    """(pairs, tokens) from the select.ids of the first `upto` turns (all when None), as the driver names a batch folder."""
     pairs, tokens = [], []
-    for turn in batch.get("turns") or []:
+    turns = batch.get("turns") if isinstance(batch.get("turns"), list) else []
+    for turn in turns[:upto]:
         select = turn.get("select") if isinstance(turn, Mapping) and isinstance(turn.get("select"), Mapping) else {}
         for rid in select.get("ids") or []:
             match = READABLE_ID.match(rid) if isinstance(rid, str) else None
@@ -574,32 +616,69 @@ def driver_tokens(batch: Mapping) -> tuple[list, list]:
     return pairs, tokens
 
 
+def _batch_start(batch_id: str) -> datetime:
+    """The minute a Voyager 1 batch id was minted.
+
+    Raises:
+        BatchUnreadable: the id carries an impossible time (it passes VOYAGER1_BATCH_ID, so it is the driver's form).
+    """
+    minted = VOYAGER1_BATCH_ID.match(batch_id)
+    try:
+        return datetime.strptime(minted["stamp"], BATCH_ID_STAMP).replace(second=0)
+    except (TypeError, ValueError) as exc:
+        raise BatchUnreadable(UNREADABLE_RECORD.format(batch_id=batch_id, reason="its id carries an impossible "
+                                                       "time")) from exc
+
+
+def _driver_names(layout, batch: Mapping, started: datetime) -> list[str]:
+    """Every name the driver may have given the batch: its id's minute or the next, over each prefix of its turns.
+
+    The driver names the folder at Start from the turns of that moment, and turns added
+    later (append_turns, a requeue) come after them, so the turns at Start are a prefix
+    of the turns read now.
+
+    Raises:
+        BatchUnreadable: the initials, or a name even in the count form, are ones the path library refuses.
+    """
+    batch_id = str(batch.get("batch_id") or "")
+    initials = batch.get("initials") or DRIVER_DEFAULT_INITIALS
+    turns = batch.get("turns") if isinstance(batch.get("turns"), list) else []
+    names = []
+    for upto in range(1, len(turns) + 1):
+        pairs, tokens = driver_tokens(batch, upto)
+        if not pairs or not tokens:
+            continue
+        for minute in (started, started + FOLDER_NAMED_WITHIN):
+            try:
+                names.append(layout.batch_folder_name(minute, pairs, tokens, initials))
+            except (layout.LayoutError, TypeError, ValueError) as exc:
+                raise BatchUnreadable(UNREADABLE_RECORD.format(batch_id=batch_id,
+                                                               reason=str(exc).rstrip("."))) from exc
+    return names
+
+
 def own_batch_folder_name(layout, batch: Mapping) -> str:
-    """The batch's recorded folder name, when it is exactly the one the driver gives this batch.
+    """The batch's recorded folder name, when it is exactly one the driver gives this batch.
 
     The driver names the folder with layout3d.batch_folder_name(minute,
     pairs, tokens, initials) a moment after it mints the batch id, so the
-    minute is the id's or the next one.
+    minute is the id's or the next one, over the turns of Start (_driver_names).
 
     Raises:
+        BatchUnreadable: the record's own values cannot be read (an impossible time, refused initials).
         NewPlacesRefused: no name, not a Voyager 1 batch, no readable ids, or another name.
     """
     name, batch_id = batch.get("batch_folder"), str(batch.get("batch_id") or "")
     if not isinstance(name, str) or not name:
         raise NewPlacesRefused(f"The record of {batch_id or 'the batch'} names no batch folder.")
-    minted = VOYAGER1_BATCH_ID.match(batch_id)
-    if minted is None or batch.get("lane") not in (None, VOYAGER1_LANE):
+    if VOYAGER1_BATCH_ID.match(batch_id) is None or batch.get("lane") not in (None, VOYAGER1_LANE):
         raise NewPlacesRefused(f"{batch_id or 'The batch'} is not a Voyager 1 batch.")
-    started = datetime.strptime(minted["stamp"], BATCH_ID_STAMP).replace(second=0)
-    pairs, tokens = driver_tokens(batch)
-    if not pairs or not tokens:
+    names = _driver_names(layout, batch, _batch_start(batch_id))
+    if not names:
         raise NewPlacesRefused(f"The turns of {batch_id} name no readable id, so the driver named no folder for it.")
-    initials = batch.get("initials") or DRIVER_DEFAULT_INITIALS
-    names = [layout.batch_folder_name(minute, pairs, tokens, initials)
-             for minute in (started, started + FOLDER_NAMED_WITHIN)]
     if name not in names:
         raise NewPlacesRefused(f"The record of {batch_id} names the batch folder {name}, but the driver names it "
-                               f"{names[0]} (or {names[1]} a minute on).")
+                               f"{names[-2]} from its turns (or {names[-1]} a minute on).")
     return name
 
 
@@ -637,16 +716,104 @@ def build_folder(layout, settings, batch: Mapping, turn: Mapping) -> str:
     return posixpath.join(expected, match["transect"] + PROJECT_SUFFIX)
 
 
-def working_copy_of(layout, settings, copies, batch: Mapping, turn: Mapping) -> str:
-    """The server folder of the turn's working copy, from its one current, matched copies index line.
-
-    The line must be a "working" line of the turn's transect on the place the turn deposited
-    to, at the project folder the path library names there, and it must be the folder the
-    turn recorded for its deposit.
+def _require_own_line(batch: Mapping, turn: Mapping, line: Mapping) -> None:
+    """The copies index line is the one this turn wrote at its deposit: its batch and turn, season set and copy id.
 
     Raises:
-        NewPlacesRefused: no such line, more than one, a line not matched, or a turn whose recorded
-            deposit is not that folder (both named).
+        NoWorkingCopy: naming the field that differs (a line of an earlier batch, of another turn or season,
+            or one whose copy id the turn never recorded), or a field missing on either side.
+    """
+    batch_id, turn_id, copy_id = str(batch.get("batch_id") or "?"), turn.get("id"), line.get("copy_id")
+    own_note = DEPOSIT_NOTE.format(batch_id=batch_id, turn_id=turn_id)
+    note = str(line.get("note") or "").split(NOTE_CLAUSE_SEPARATOR, 1)[0].strip()
+    if note != own_note:
+        raise NoWorkingCopy(f"The working copy line {copy_id or '(no copy id)'} of the copies index reads "
+                            f"{note or 'no note'!r}, not {own_note!r}, so it is not the line turn {turn_id} of "
+                            f"{batch_id} wrote; nothing of it is removed.")
+    recorded_ids = turn.get("copy_ids")
+    if not isinstance(copy_id, str) or not copy_id or not isinstance(recorded_ids, list) \
+            or copy_id not in recorded_ids:
+        raise NoWorkingCopy(f"Turn {turn_id} of {batch_id} recorded the copy ids {recorded_ids!r} at its deposit, "
+                            f"not {copy_id!r}, which the copies index gives; nothing of it is removed.")
+    seasons, own = line.get("season_set"), turn.get("season_set")
+    if not isinstance(own, str) or not own or seasons != own:
+        raise NoWorkingCopy(f"The working copy line {copy_id} is for the seasons {seasons!r}, but turn {turn_id} of "
+                            f"{batch_id} deposited the seasons {own!r}; nothing of it is removed.")
+
+
+def require_settled(batch: Mapping, turn: Mapping) -> None:
+    """The turn is done with its own deposit check passed, and its batch is not at work.
+
+    Raises:
+        NewPlacesRefused: one sentence naming what failed: the turn's status, its deposit check
+            (turn["verify"]["deposit"], strict, for <SITE>_<T#>_3D, as the driver's
+            phase1_deposit._passed_check reads it), the batch's status, or another turn running.
+    """
+    batch_id, turn_id = str(batch.get("batch_id") or "?"), turn.get("id")
+    status = turn.get("status")
+    if status != TURN_DONE:
+        raise NewPlacesRefused(f"Turn {turn_id} of {batch_id} is {status!r}, not done, so its folder stays.")
+    label = TURN_FOLDER.match(str(turn.get("transect_folder") or ""))
+    name = (label["transect"] + PROJECT_SUFFIX) if label else ""
+    verify = turn.get("verify") if isinstance(turn.get("verify"), Mapping) else {}
+    check = verify.get("deposit") if isinstance(verify.get("deposit"), Mapping) else {}
+    per = check.get("per_folder") if isinstance(check.get("per_folder"), Mapping) else {}
+    own = per.get(name) if isinstance(per.get(name), Mapping) else {}
+    shelf = turn.get("shelf") if isinstance(turn.get("shelf"), Mapping) else {}
+    if not (check.get("passed") is True and own.get("passed") is True and name in shelf):
+        raise NewPlacesRefused(f"Turn {turn_id} of {batch_id} records no passed checksum check of its deposit of "
+                               f"{name or 'its folder'}, so its folder stays.")
+    batch_status = batch.get("status")
+    if not isinstance(batch_status, str) or batch_status not in SETTLED_BATCH_STATUSES:
+        raise NewPlacesRefused(f"{batch_id} reads {batch_status!r}, not done, paused, stopped, error or scrapped, so "
+                               f"the batch may be running and its folders stay.")
+    for other in batch.get("turns") if isinstance(batch.get("turns"), list) else ():
+        if isinstance(other, Mapping) and other.get("status") == TURN_RUNNING:
+            raise NewPlacesRefused(f"Turn {other.get('id')} of {batch_id} reads running, so the batch may be at work "
+                                   f"and its folders stay.")
+
+
+def _recorded_folder(turn: Mapping) -> str:
+    """The processing folder a turn records (its X joined with <SITE>_<T#>_3D), normalised, or ""."""
+    match = TURN_FOLDER.match(str(turn.get("transect_folder") or ""))
+    base = turn.get("X")
+    if match is None or not isinstance(base, str) or not base.startswith("/") or "\0" in base:
+        return ""
+    return _norm(posixpath.join(base, match["transect"] + PROJECT_SUFFIX))
+
+
+def claimed_elsewhere(batch: Mapping, turn: Mapping, batches, folder: str, working: str) -> str | None:
+    """A refusal when another turn of any record (one that cannot be read included) records this local folder,
+    or recorded a deposit into this working copy; None when only this turn does."""
+    for other_batch in batches or ():
+        if not isinstance(other_batch, Mapping):
+            continue
+        turns = other_batch.get("turns") if isinstance(other_batch.get("turns"), list) else []
+        for other in turns:
+            if not isinstance(other, Mapping) or (other_batch is batch and other is turn):
+                continue
+            who = f"turn {other.get('id')} of {other_batch.get('batch_id') or '?'}"
+            if _recorded_folder(other) == folder:
+                return f"{folder} is also recorded by {who}, so it cannot be shown to be this turn's own; it stays."
+            shelf = other.get("shelf") if isinstance(other.get("shelf"), Mapping) else {}
+            if any(isinstance(v, str) and "\0" not in v and _norm(v) == working for v in shelf.values()):
+                return (f"{who} also deposited into the working copy {working}, so it cannot be shown to hold this "
+                        f"turn's build; {folder} stays.")
+    return None
+
+
+def working_copy_of(layout, settings, copies, batch: Mapping, turn: Mapping) -> str:
+    """The server folder of the turn's working copy, from the one current, matched copies index line it wrote.
+
+    The line must be a "working" line of the turn's transect on the place the turn deposited
+    to, at the project folder the path library names there, it must be the folder the
+    turn recorded for its deposit, and it must be the line this turn wrote: its note names
+    this batch and turn, its copy id is one the turn recorded, its season set is the turn's.
+
+    Raises:
+        NewPlacesRefused: the place the turn deposited to is not a working place.
+        NoWorkingCopy: no such line, more than one, a line not matched, a line another batch, turn
+            or season wrote, or a turn whose recorded deposit is not that folder (both named).
     """
     label = TURN_FOLDER.match(str(turn.get("transect_folder") or ""))
     if label is None:
@@ -674,17 +841,18 @@ def working_copy_of(layout, settings, copies, batch: Mapping, turn: Mapping) -> 
             lines.append((line, located))
     expected = posixpath.join(place.root, relative) if place.root else relative
     if len(lines) != 1:
-        raise NewPlacesRefused(f"The copies index holds {len(lines)} current working copy lines for {transect} at "
-                               f"{expected}; exactly one is needed.")
+        raise NoWorkingCopy(f"The copies index holds {len(lines)} current working copy lines for {transect} at "
+                            f"{expected}; exactly one is needed.")
     line, located = lines[0]
     if line.get("check_state") != CHECK_MATCHED:
-        raise NewPlacesRefused(f"The working copy {located.path} reads {line.get('check_state')!r} in the copies "
-                               f"index, not matched.")
+        raise NoWorkingCopy(f"The working copy {located.path} reads {line.get('check_state')!r} in the copies "
+                            f"index, not matched.")
     shelf = turn.get("shelf") if isinstance(turn.get("shelf"), Mapping) else {}
     recorded = shelf.get(transect + PROJECT_SUFFIX)
-    if not isinstance(recorded, str) or _norm(recorded) != _norm(located.path):
-        raise NewPlacesRefused(f"Turn {turn.get('id')} of {batch.get('batch_id')} records its deposit as "
-                               f"{recorded!r}, but the copies index gives {located.path}.")
+    if not isinstance(recorded, str) or "\0" in recorded or _norm(recorded) != _norm(located.path):
+        raise NoWorkingCopy(f"Turn {turn.get('id')} of {batch.get('batch_id')} records its deposit as "
+                            f"{recorded!r}, but the copies index gives {located.path}.")
+    _require_own_line(batch, turn, line)
     return _norm(located.path)
 
 
@@ -846,6 +1014,9 @@ def plan_new_build(layout, settings, batch: Mapping, turn: Mapping, batches, cop
         return plan_
     try:
         expected = build_folder(layout, settings, batch, turn)
+    except BatchUnreadable as exc:
+        plan_.update(status=STATUS_UNREADABLE, detail=str(exc))
+        return plan_
     except NewPlacesRefused as exc:
         plan_.update(status=STATUS_REFUSED, detail=str(exc))
         return plan_
@@ -854,10 +1025,16 @@ def plan_new_build(layout, settings, batch: Mapping, turn: Mapping, batches, cop
         return None
     try:
         anchored_new_build(expected, layout, settings, batch, turn, batches)
+        require_settled(batch, turn)
         working = working_copy_of(layout, settings, copies, batch, turn)
+        why = claimed_elsewhere(batch, turn, batches, expected, working)
+        if why:
+            raise NewPlacesRefused(why)
+    except NoWorkingCopy as exc:
+        plan_.update(status=STATUS_NO_WORKING_COPY, detail=str(exc))
+        return plan_
     except NewPlacesRefused as exc:
-        plan_.update(status=STATUS_REFUSED if "copies index" not in str(exc) else STATUS_NO_WORKING_COPY,
-                     detail=str(exc))
+        plan_.update(status=STATUS_REFUSED, detail=str(exc))
         return plan_
     plan_.update(shelf_path=working, working_copy=working)
     if is_live_fn({"processing_location": expected}):
@@ -882,23 +1059,51 @@ def plan_new_builds(layout, settings, batches, copies, local_snapshot_fn: Callab
     Returns:
         {"folders": [plan_new_build dicts], "problems": [sentences]}.
     """
-    folders, problems = [], []
+    folders, problems, unreadable = [], [], []
     for batch in batches or ():
         if not isinstance(batch, Mapping):
             continue
         try:
             if layout_of(batch) != LAYOUT_NEW_PLACES or batch.get("lane") not in (None, VOYAGER1_LANE):
                 continue
-        except NewPlacesRefused as exc:
+            if settings is not None:
+                own_batch_folder_name(layout, batch)
+        except BatchUnreadable as exc:
             problems.append(str(exc))
+            unreadable.append((batch, str(exc)))
             continue
+        except NewPlacesRefused:
+            pass    # a name that is not the driver's: each turn's row says so
         for turn in _turns_on_new_places(batch):
             found = plan_new_build(layout, settings, batch, turn, batches, copies, local_snapshot_fn,
                                    remote_snapshot_fn, is_live_fn, places_error=places_error)
             if found is not None:
                 folders.append(found)
+    listed = {f["path"] for f in folders}
+    folders += [row for row in _left_alone(layout, settings, unreadable) if row["path"] not in listed]
     folders.sort(key=lambda f: f["path"])
     return {"folders": folders, "problems": problems}
+
+
+def _left_alone(layout, settings, unreadable) -> list[dict]:
+    """A row per folder on disk, inside the Voyager 1 stage, of each batch record that cannot be read: never deletable."""
+    if settings is None:
+        return []
+    try:
+        stage = _norm(layout.local_stage_folder(settings, VOYAGER1_STAGE).path)
+    except (layout.LayoutError, TypeError, ValueError):
+        return []
+    rows = []
+    for batch, why in unreadable:
+        for turn in batch.get("turns") if isinstance(batch.get("turns"), list) else ():
+            if not isinstance(turn, Mapping):
+                continue
+            folder = _recorded_folder(turn)
+            if folder and _inside(folder, stage) and os.path.lexists(folder):
+                row = _new_plan(batch, turn, folder)
+                row.update(status=STATUS_UNREADABLE, detail=why)
+                rows.append(row)
+    return rows
 
 
 def turn_for_folder(layout, settings, path, batches) -> tuple[Mapping, Mapping]:
@@ -970,5 +1175,6 @@ __all__ = [
     "append_processing_log", "LAYOUT_NEW_PLACES", "STATUS_REFUSED", "STATUS_NO_WORKING_COPY", "NewPlacesRefused",
     "layout_of", "places_error_sentence", "store_path_test", "own_batch_folder_name", "build_folder",
     "working_copy_of", "anchored_new_build", "plan_new_build", "plan_new_builds", "turn_for_folder",
-    "delete_new_build", "new_places_exclusions", "crossing_point", "rows_on_new_places",
+    "delete_new_build", "new_places_exclusions", "crossing_point", "rows_on_new_places", "BatchUnreadable",
+    "NoWorkingCopy", "STATUS_UNREADABLE", "UNSAFE_LOCATION", "store_name", "require_settled", "claimed_elsewhere",
 ]

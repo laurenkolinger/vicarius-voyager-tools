@@ -42,6 +42,8 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import clean_workbench
+
 AST = timezone(timedelta(hours=-4))
 TARGET_BEFORE_STEP1 = "before_step1"
 TARGET_BEFORE_STEP0 = "before_step0"
@@ -64,6 +66,8 @@ SERVER_PSX_WARNING = ("The recorded psx {psx} names a copy on the server, not a 
                       "removed from a project.")
 NEW_STORE_REFUSAL = ("The processing folder of {rid} is the copy in the {store} store of the new places ({location}); "
                      "a rewind works only on a Voyager 1 folder on this machine, so nothing was changed.")
+UNSAFE_REFUSAL = ("The processing folder of {rid} reads {location}, which cannot be read safely as a folder, so "
+                  "nothing was changed.")
 PULLBACK_URL = "http://127.0.0.1:5093/api/pullback"
 # The registry cells step 1 writes (registry_success and the stage calls),
 # every one reset to blank by a rewind before step 1. console_log and
@@ -211,7 +215,10 @@ def refusal(row, target: str, is_live_fn: Callable, active_job_ids: Iterable[str
         return f"{rid} has no processing folder recorded, so there is nothing to rewind."
     found = is_new_store(location) if is_new_store is not None else None
     if found:
-        return NEW_STORE_REFUSAL.format(rid=rid, store=getattr(found, "store", None) or "a", location=location)
+        store = clean_workbench.store_name(found)
+        if store is None:
+            return UNSAFE_REFUSAL.format(rid=rid, location=location)
+        return NEW_STORE_REFUSAL.format(rid=rid, store=store, location=location)
     if is_remote_location(location) or not is_local_folder(location):
         return (f"The processing folder of {rid} is not on this machine ({location}); bring it down with the "
                 f"Carousel pull-back first: {pullback_command(rid)}")

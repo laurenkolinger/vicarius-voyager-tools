@@ -289,7 +289,7 @@ def _resolve_new_build(path: str, deps: Deps) -> Folder:
         batch, turn = cw.turn_for_folder(deps.layout, deps.places, path, batches)
         real = cw.anchored_new_build(path, deps.layout, deps.places, batch, turn, batches)
         working = cw.working_copy_of(deps.layout, deps.places, deps.copies, batch, turn)
-    except (cw.NewPlacesRefused, TypeError, OSError) as exc:
+    except (cw.NewPlacesRefused, TypeError, ValueError, OSError) as exc:
         raise CheckFailed(str(exc)) from exc
     batch_id, name = str(batch.get("batch_id")), os.path.basename(real)
     if batch_id == deps.running_batch:
@@ -730,13 +730,13 @@ def _new_places_turn(record: dict, turn: dict, deps: Deps) -> dict | None:
     """One turn of a batch on the new places with its folder, or None when the path library gives none on disk."""
     try:
         path = cw.build_folder(deps.layout, deps.places, record, turn)
-    except (cw.NewPlacesRefused, TypeError):
+    except (cw.NewPlacesRefused, TypeError, ValueError):   # a record that cannot be read lists nothing
         return None
     if os.path.islink(path) or not os.path.isdir(path):
         return None
     try:
         working = cw.working_copy_of(deps.layout, deps.places, deps.copies, record, turn)
-    except (cw.NewPlacesRefused, TypeError):
+    except (cw.NewPlacesRefused, TypeError, ValueError):
         working = ""
     name = os.path.basename(path)
     folder = {"path": path, "folder": name, "transect": name.removesuffix(cw.PROJECT_SUFFIX),

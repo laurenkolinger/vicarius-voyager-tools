@@ -43,6 +43,8 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 
+from . import clean_workbench
+
 AST = timezone(timedelta(hours=-4))
 TARGET_BEFORE_STEP2 = "before_step2"
 TARGET_WORDS = "before Voyager 2"
@@ -183,6 +185,8 @@ def _recorded_outputs(rows: list[dict], facts_of: Mapping[str, Mapping[str, str]
 NEW_STORE_REFUSAL = ("The Voyager 2 output of {rid} is {location} in the {store} store of the new places; a rewind "
                      "before Voyager 2 renames only a Shelf output folder of a build on the old places, so nothing "
                      "was renamed.")
+UNSAFE_REFUSAL = ("The Voyager 2 output of {rid} reads {location}, which cannot be read safely as a folder, so "
+                  "nothing was renamed.")
 
 
 def _shelf_folder(recorded: list[tuple[str, str]], transect: str, shelf_host: str, shelf_root: str, *,
@@ -202,8 +206,10 @@ def _shelf_folder(recorded: list[tuple[str, str]], transect: str, shelf_host: st
     for rid, location in recorded:
         store = is_new_store(location) if is_new_store is not None else None
         if store:
-            raise Voyager2Refused(NEW_STORE_REFUSAL.format(rid=rid, location=location,
-                                                           store=getattr(store, "store", None) or "a"))
+            name = clean_workbench.store_name(store)
+            if name is None:
+                raise Voyager2Refused(UNSAFE_REFUSAL.format(rid=rid, location=location))
+            raise Voyager2Refused(NEW_STORE_REFUSAL.format(rid=rid, location=location, store=name))
         match = LOCATION_PATTERN.match(location)
         if not match:
             raise Voyager2Refused(f"The Voyager 2 output of {rid} is still on this machine at {location}; it was "
