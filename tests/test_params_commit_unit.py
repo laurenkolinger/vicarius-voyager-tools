@@ -36,7 +36,7 @@ from voyagertools import views  # noqa: E402
 from test_paramsstore import seed_checkout  # noqa: E402
 
 FIXED_NOW = "2026-12-25T13:30:00-04:00"
-TEST_IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+TEST_IDENTITY = ["-c", "user.name=Test", "-c", "user.email=test-identity"]
 HISTORY_FAILURE = "The settings history cannot be written (disk full); nothing was saved."
 
 
