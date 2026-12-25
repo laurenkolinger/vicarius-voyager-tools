@@ -70,12 +70,17 @@ WRITE_TEST_PASSED = "passed"
 # letters, digits, underscore, dot or hyphen, 63 characters at most. ".." and "/" can never match.
 SHARE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,62}\Z")
 VOLUME_ROOT = re.compile(r"^/volume[0-9]+/(?P<share>[^/]+)\Z")
-PLACE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_.\-]{0,62}\Z")
+# A place name as the path library (layout3d _NAME) and the driver accept it: lower-case letters, digits and
+# underscore, a letter first, 63 characters at most. A place added here is named for its share in lower case.
+PLACE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,62}\Z")
 MAX_RESERVE_GB = 1_000_000          # a petabyte: no shared folder here comes near it
 GB = 1_000_000_000                  # the driver's unit (driver/space.py GB)
 HEADROOM = 1.25                     # the driver's headroom factor (nas.yaml headroom_factor), as choose_place uses
 RACE_WINDOW_S = 60                  # a record made this recently without layout_version holds the switch
+MINUTE_STAMP_ROUNDING_S = 60        # a stamp without seconds is up to a minute earlier than the record it names
 RECORD_TIME_KEYS = ("created_at", "made_at", "started_at")
+DRIVER_STAMP_FORMAT = "%Y-%m-%d %H:%M AST"   # the driver's created_at (driver/state.py ast_now)
+DRIVER_STAMP_SECONDS_FORMAT = "%Y-%m-%d %H:%M:%S AST"
 SSH_UNREACHABLE_CODES = (124, 255)  # driver.remote.SSH: 124 a timeout, 255 ssh's own failure
 FIND_TIMEOUT_S = 60
 LAYOUT_MODULE = "layout3d"
@@ -390,6 +395,20 @@ def _share(value) -> str:
     return text
 
 
+def _place_name(share: str) -> str:
+    """The place name of a share, its name in lower case, refused unless it meets the library's place name rule.
+
+    Example:
+        _place_name("ArchiveB_TEST")   # "archiveb_test"; "Archive-11" is refused (a hyphen)
+    """
+    name = share.lower()
+    if not PLACE_NAME_PATTERN.fullmatch(name):
+        raise StoresError(f"The place name made from {share} would be {name}, and a place name is lower-case "
+                          "letters, digits and underscore starting with a letter, so this shared folder cannot be "
+                          f"added here; {LINE_NOT_SAVED}.")
+    return name
+
+
 def _reserve_gb(value) -> int:
     """A whole number of GB from 0 to MAX_RESERVE_GB; a bool or text is refused."""
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_RESERVE_GB:
@@ -411,21 +430,49 @@ def _layout_version(value) -> int:
     return value
 
 
+def _parse_stamp(text: str):
+    """One time stamp as (an aware datetime, the rounding it carries in seconds), or None when it does not read.
+
+    Reads ISO with or without its offset (a manual edit job's created_at; no
+    offset means AST) and the driver's 'YYYY-MM-DD HH:MM AST' (a batch's
+    created_at, seconds cut off, so up to MINUTE_STAMP_ROUNDING_S early), with
+    seconds too.
+
+    Example:
+        _parse_stamp("2026-12-25 02:00 AST")  # (2026-12-25 02:00-04:00, 60)
+    """
+    text = text.strip()
+    try:
+        stamp = datetime.fromisoformat(text)
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=AST)), 0
+    except ValueError:
+        pass
+    for form, rounding in ((DRIVER_STAMP_FORMAT, MINUTE_STAMP_ROUNDING_S), (DRIVER_STAMP_SECONDS_FORMAT, 0)):
+        try:
+            return datetime.strptime(text, form).replace(tzinfo=AST), rounding
+        except ValueError:
+            continue
+    return None
+
+
 def _record_time(record: Mapping):
-    """The time a record was made, from its first readable time key, or None."""
+    """The time a record was made and its rounding in seconds, from its first readable time key, or None."""
     for key in RECORD_TIME_KEYS:
         value = record.get(key)
         if isinstance(value, str) and value.strip():
-            try:
-                stamp = datetime.fromisoformat(value.strip())
-            except ValueError:
-                continue
-            return stamp if stamp.tzinfo else stamp.replace(tzinfo=AST)
+            parsed = _parse_stamp(value)
+            if parsed is not None:
+                return parsed
     return None
 
 
 def refuse_recent_unversioned(records: Sequence[Mapping], now_iso: str) -> None:
     """Refuse the switch while a record made in the last minute lacks layout_version (a race with a Start).
+
+    A record without layout_version holds the switch when it was made less
+    than RACE_WINDOW_S ago (a stamp without seconds widens that by the
+    minute's rounding), when its time lies ahead of now, or when it carries no
+    time the pane can read: the guard fails closed.
 
     Raises:
         StoresError: 409 naming the record.
@@ -434,11 +481,15 @@ def refuse_recent_unversioned(records: Sequence[Mapping], now_iso: str) -> None:
     for record in records:
         if not isinstance(record, Mapping) or "layout_version" in record:
             continue
+        what = f"{record.get('kind') or 'record'} {record.get('id') or ''}".strip()
         made = _record_time(record)
-        if made is not None and timedelta(0) <= now - made <= timedelta(seconds=RACE_WINDOW_S):
-            raise StoresError(f"The {record.get('kind') or 'record'} {record.get('id') or ''} was made less than a "
-                              f"minute ago without a layout version; wait a minute and switch again.".replace("  ", " "),
-                              HTTP_CONFLICT)
+        if made is None:
+            raise StoresError(f"The {what} has no layout version and no time of making that VICARIUS can read; "
+                              "the switch waits until it carries one or closes.", HTTP_CONFLICT)
+        stamp, rounding = made
+        if now - stamp <= timedelta(seconds=RACE_WINDOW_S + rounding):
+            raise StoresError(f"The {what} was made less than a minute ago without a layout version; wait a "
+                              "minute and switch again.", HTTP_CONFLICT)
 
 
 def _require_working_ready(host, layout, settings) -> None:
@@ -471,9 +522,9 @@ def api_add_place():
     host._confirmed(body)
     initials = host._initials(body)
     share, reserve, role = _share(body.get("share")), _reserve_gb(body.get("reserve_gb")), _role(body.get("role"))
+    name = _place_name(share)
     layout = deps.layout()
     settings = _load(layout)
-    name = share.lower()
     for place in settings.places:
         if place.name == name or (place.share or "").lower() == name:
             raise StoresError(f"{share} is already a place of the store settings, as {place.name}; "
@@ -482,7 +533,11 @@ def api_add_place():
     candidate = layout.Place(name=name, group=PLACES_SECTION, kind=SERVER_KIND, root=root, share=share,
                              program=settings.program, status=STATUS_ACTIVE, reserve_gb=reserve, vault_label=None,
                              roles=(role,))
-    reading = deps.candidate_write_test(candidate)
+    try:
+        reading = deps.candidate_write_test(candidate)
+    except ValueError as exc:
+        why = " ".join(str(exc).split())[:200] or "it gave no reason"
+        raise StoresError(f"The driver refused to test {root} ({why}); {LINE_NOT_SAVED}.", HTTP_CONFLICT) from exc
     if _value(reading, "write_test") != WRITE_TEST_PASSED:
         why = _value(reading, "error") or "the bytes read back differ or the file could not be written"
         raise StoresError(f"The write test on {root} failed ({why}); {LINE_NOT_SAVED}.", HTTP_CONFLICT)
